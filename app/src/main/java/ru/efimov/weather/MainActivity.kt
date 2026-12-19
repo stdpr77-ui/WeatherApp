@@ -60,9 +60,22 @@ private val PageLight = Color(0xFFF0F1F2)
 
 private fun cleanPlaceName(value: String?): String? = value
     ?.trim()
-    // Убираем завершающую пунктуацию вместе с обычными и Unicode-пробелами.
-    ?.replace(Regex("[,،，、;؛:]+[\\s\\u00A0\\u200B\\uFEFF]*$"), "")
-    ?.trim()
+    // Удаляем в конце любые разделители и невидимые форматирующие символы,
+    // включая пунктуацию и Unicode-пробелы, которые могли прийти из геокодера.
+    ?.trimEnd { ch ->
+        ch.isWhitespace() ||
+            Character.getType(ch).toInt() in setOf(
+                Character.CONNECTOR_PUNCTUATION.toInt(),
+                Character.DASH_PUNCTUATION.toInt(),
+                Character.START_PUNCTUATION.toInt(),
+                Character.END_PUNCTUATION.toInt(),
+                Character.INITIAL_QUOTE_PUNCTUATION.toInt(),
+                Character.FINAL_QUOTE_PUNCTUATION.toInt(),
+                Character.OTHER_PUNCTUATION.toInt(),
+                Character.SPACE_SEPARATOR.toInt(),
+                Character.FORMAT.toInt()
+            )
+    }
     ?.takeIf { it.isNotBlank() }
 
 class MainActivity : ComponentActivity() {
@@ -364,7 +377,7 @@ private fun FavoritesScreen(
     var editedName by remember { mutableStateOf("") }
 
     Column(modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
-        Text("Избранные населённые пункты", Modifier.padding(top = 20.dp, bottom = 12.dp),
+        Text("Избранные населённые пункты", Modifier.padding(top = 6.dp, bottom = 10.dp),
             fontSize = 21.sp, fontWeight = FontWeight.Bold)
         OutlinedTextField(
             value = query, onValueChange = onQueryChange, modifier = Modifier.fillMaxWidth(),
@@ -467,7 +480,7 @@ private fun HomeScreen(
                 .statusBarsPadding()
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -477,8 +490,8 @@ private fun HomeScreen(
             }
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp)
             ) {
                 item { CurrentWeatherCard() }
                 item {
@@ -578,7 +591,7 @@ private fun SectionCard(title: String? = null, content: @Composable ColumnScope.
 @Composable
 private fun GraphsScreen(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxSize().statusBarsPadding()) {
-        Text("Графики", Modifier.fillMaxWidth().padding(18.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        Text("Графики", Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 12.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GraphCard("Температура, °C", Color(0xFFD95B55), Color(0xFF5598C8), "Максимум / минимум")
