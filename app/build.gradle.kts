@@ -12,8 +12,25 @@ android {
         applicationId = "ru.efimov.weather"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
+    }
+
+    signingConfigs {
+        create("stableDebug") {
+            val keystorePath = System.getenv("WEATHERAPP_DEBUG_KEYSTORE")
+                ?: error("Original WeatherApp signing key was not selected by CI")
+            storeFile = file(keystorePath)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stableDebug")
+        }
     }
 
     buildFeatures {
