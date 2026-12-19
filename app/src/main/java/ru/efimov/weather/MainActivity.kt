@@ -4,8 +4,6 @@ import android.os.Bundle
 import android.content.res.Configuration
 import android.Manifest
 import android.content.Context
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.location.Location
@@ -13,7 +11,6 @@ import android.location.LocationListener
 import android.os.Looper
 import android.location.Geocoder
 import android.widget.Toast
-import android.util.Log
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -26,7 +23,6 @@ import kotlin.coroutines.resume
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
@@ -34,7 +30,6 @@ import androidx.compose.material3.TextButton
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -100,8 +95,6 @@ private fun WeatherApp() {
     var selected by remember { mutableIntStateOf(1) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
     var locationLabel by remember { mutableStateOf("Определяем местоположение…") }
-    var locationDebug by remember { mutableStateOf("Диагностика ещё не выполнялась.") }
-    var locationDebugOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var favoriteSearch by remember { mutableStateOf("") }
@@ -139,50 +132,33 @@ private fun WeatherApp() {
             val json = connection.inputStream.bufferedReader().use { org.json.JSONObject(it.readText()) }
             connection.disconnect()
             val address = json.optJSONObject("address")
-            val displayName = json.optString("display_name")
-            val fields = listOf("suburb", "neighbourhood", "city_district", "quarter", "borough",
-                "city", "town", "village", "municipality")
-            val rawFields = fields.joinToString("\n") { key -> "$key = [${address?.optString(key).orEmpty()}]" }
-            locationDebug = "Источник: Nominatim\nКоординаты: $lat, $lon\ndisplay_name = [$displayName]\n$rawFields"
-            Log.d("WeatherLocation", "Nominatim address=${address?.toString()}; display_name=$displayName")
+            
             if (address != null) {
                 fun first(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
                     cleanPlaceName(address.optString(key).takeIf { it.isNotBlank() && it != "null" })
                 }
                 val district = first("suburb", "neighbourhood", "city_district", "quarter", "borough")
                 val city = first("city", "town", "village", "municipality")
-                // Если найден конкретный посёлок/район, не добавляем к нему
-                // административный муниципалитет: он только удлиняет подпись.
-                val result = district ?: city
-                locationDebug += "\nВыбранный район = [$district]\nМуниципалитет/город = [$city]\nПравило подписи: район имеет приоритет; муниципалитет используется только при отсутствии района.\nРезультат = [$result]"
-                Log.d("WeatherLocation", "Nominatim selected district=[$district], city=[$city], result=[$result]")
+                // Показываем полное название: конкретный населённый пункт/район
+                // и административную территорию, если оба значения доступны.
+                val result = listOfNotNull(district, city).distinct().joinToString(", ").takeIf { it.isNotBlank() }
                 if (result != null) return@withContext result
             }
-        } catch (e: Exception) {
-            locationDebug += "\nNominatim: ошибка ${e.javaClass.simpleName}: ${e.message.orEmpty()}"
-            Log.w("WeatherLocation", "Nominatim failed", e)
+        } catch (_: Exception) {
         }
 
         try {
-            if (!Geocoder.isPresent()) {
-                locationDebug += "\nAndroid Geocoder: недоступен"
-                return@withContext null
+            if (!Geocoder.isPresent()) return@withContext null
             }
             @Suppress("DEPRECATION")
             val geocoderResults = Geocoder(context, Locale("ru")).getFromLocation(lat, lon, 5)
-            val fallbackLines = geocoderResults.orEmpty().mapIndexed { index, a ->
-                "[$index] subLocality=[${a.subLocality}], locality=[${a.locality}], adminArea=[${a.adminArea}]"
-            }
             val chosen = geocoderResults?.asSequence()?.mapNotNull { a ->
                 val district = cleanPlaceName(a.subLocality)
                 val city = cleanPlaceName(a.locality) ?: cleanPlaceName(a.adminArea)
-                district ?: city
+                listOfNotNull(district, city).distinct().joinToString(", ").takeIf { it.isNotBlank() }
             }?.firstOrNull()
-            locationDebug += "\nAndroid Geocoder:\n${fallbackLines.joinToString("\n")}\nВыбранный результат = [$chosen]"
             chosen
-        } catch (e: Exception) {
-            locationDebug += "\nAndroid Geocoder: ошибка ${e.javaClass.simpleName}: ${e.message.orEmpty()}"
-            Log.w("WeatherLocation", "Android Geocoder failed", e)
+        } catch (_: Exception) {
             null
         }
     }
@@ -264,15 +240,12 @@ private fun WeatherApp() {
                 }
                 val cleanedName = cleanPlaceName(name)
                 locationLabel = cleanedName ?: "Моё местоположение"
-                locationDebug += "\nПолученное имя = [$name]\nПосле cleanPlaceName = [$cleanedName]\nИтоговый locationLabel = [$locationLabel]"
             } else {
                 locationLabel = "Моё местоположение"
-                locationDebug = "Координаты не получены. Итоговый locationLabel = [$locationLabel]"
                 Toast.makeText(context, "Не удалось получить координаты. Проверьте настройки геолокации.", Toast.LENGTH_LONG).show()
             }
         } catch (e: Exception) {
             if (locationLabel == "Определяем местоположение…") locationLabel = "Моё местоположение"
-            locationDebug += "\nОшибка получения местоположения: ${e.javaClass.simpleName}: ${e.message.orEmpty()}\nИтоговый locationLabel = [$locationLabel]"
             Toast.makeText(context, "Не удалось обновить местоположение телефона.", Toast.LENGTH_LONG).show()
         }
     }
@@ -331,7 +304,6 @@ private fun WeatherApp() {
                     },
                     onSettingsClick = { settingsOpen = true },
                     onLocationClick = { selected = 2 },
-                    onLocationLongClick = { locationDebugOpen = true }
                 )
                 0 -> GraphsScreen(Modifier.padding(padding))
                 else -> FavoritesScreen(
@@ -373,26 +345,6 @@ private fun WeatherApp() {
             confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Готово") } }
         )
 
-        if (locationDebugOpen) {
-            val debugText = locationDebug + "\n\nЗначение в заголовке сейчас = [${cleanPlaceName(locationLabel) ?: "Моё местоположение"}]"
-            AlertDialog(
-                onDismissRequest = { locationDebugOpen = false },
-                title = { Text("Диагностика местоположения") },
-                text = {
-                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                        Text(debugText, fontSize = 12.sp)
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("WeatherApp location debug", debugText))
-                        Toast.makeText(context, "Диагностика скопирована", Toast.LENGTH_SHORT).show()
-                    }) { Text("Копировать") }
-                },
-                dismissButton = { TextButton(onClick = { locationDebugOpen = false }) { Text("Закрыть") } }
-            )
-        }
     }
 }
 
@@ -499,7 +451,7 @@ private fun FavoritesScreen(
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 private fun HomeScreen(
     modifier: Modifier = Modifier,
     locationLabel: String,
@@ -507,7 +459,6 @@ private fun HomeScreen(
     onRefresh: () -> Unit,
     onSettingsClick: () -> Unit,
     onLocationClick: () -> Unit,
-    onLocationLongClick: () -> Unit
 ) {
     val homeScrollState = rememberScrollState()
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -549,9 +500,13 @@ private fun HomeScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(onClick = onSettingsClick) { Icon(Icons.Default.Settings, "Настройки") }
-            Text(cleanPlaceName(locationLabel) ?: "Моё местоположение",
-                Modifier.combinedClickable(onClick = onLocationClick, onLongClick = onLocationLongClick),
-                fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(
+                cleanPlaceName(locationLabel) ?: "Моё местоположение",
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp).clickable(onClick = onLocationClick),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
             IconButton(onClick = onLocationClick) { Icon(Icons.Default.LocationOn, "Определить местоположение") }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
