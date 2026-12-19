@@ -11,6 +11,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -63,8 +64,7 @@ private fun WeatherApp() {
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
     var locationLabel by remember { mutableStateOf("Определяем местоположение…") }
     var settingsOpen by remember { mutableStateOf(false) }
-    var placesOpen by remember { mutableStateOf(false) }
-    var searchText by remember { mutableStateOf("") }
+    var favoriteSearch by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<String>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var favorites by remember { mutableStateOf(prefs.getStringSet("favorite_places", emptySet())?.toList() ?: emptyList()) }
@@ -90,7 +90,14 @@ private fun WeatherApp() {
             @Suppress("DEPRECATION")
             Geocoder(context, Locale.getDefault()).getFromLocation(lat, lon, 1)
                 ?.firstOrNull()?.let { address ->
-                    address.locality ?: address.subAdminArea ?: address.subLocality ?: address.adminArea
+                    val district = address.subLocality ?: address.subAdminArea
+                    val city = address.locality ?: address.subAdminArea ?: address.adminArea
+                    when {
+                        !district.isNullOrBlank() && !city.isNullOrBlank() && !district.equals(city, true) -> "$district, $city"
+                        !district.isNullOrBlank() -> district
+                        !city.isNullOrBlank() -> city
+                        else -> address.adminArea
+                    }
                 }
         } catch (_: Exception) { null }
     }
@@ -146,6 +153,19 @@ private fun WeatherApp() {
 
     LaunchedEffect(Unit) { requestPhoneLocation() }
 
+    LaunchedEffect(favoriteSearch) {
+        val query = favoriteSearch.trim()
+        if (query.length < 2) {
+            searchResults = emptyList()
+            searching = false
+        } else {
+            delay(350)
+            searching = true
+            searchResults = findPlaces(query)
+            searching = false
+        }
+    }
+
     MaterialTheme(colorScheme = scheme) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -155,14 +175,36 @@ private fun WeatherApp() {
                         icon = { Text("▥", fontSize = 21.sp) }, label = { Text("Графики") })
                     NavigationBarItem(selected = selected == 1, onClick = { selected = 1 },
                         icon = { Text("⌂", fontSize = 23.sp) }, label = { Text("Главная") })
+                    NavigationBarItem(selected = selected == 2, onClick = { selected = 2 },
+                        icon = { Text("☆", fontSize = 22.sp) }, label = { Text("Избранное") })
                 }
             }
         ) { padding ->
-            if (selected == 1) HomeScreen(
-                Modifier.padding(padding), locationLabel = locationLabel,
-                onSettingsClick = { settingsOpen = true },
-                onLocationClick = { placesOpen = true }
-            ) else GraphsScreen(Modifier.padding(padding))
+            when (selected) {
+                1 -> HomeScreen(
+                    Modifier.padding(padding), locationLabel = locationLabel,
+                    onSettingsClick = { settingsOpen = true },
+                    onLocationClick = { selected = 2 }
+                )
+                0 -> GraphsScreen(Modifier.padding(padding))
+                else -> FavoritesScreen(
+                    modifier = Modifier.padding(padding),
+                    query = favoriteSearch,
+                    onQueryChange = { favoriteSearch = it },
+                    results = searchResults,
+                    searching = searching,
+                    favorites = favorites,
+                    onAdd = { place ->
+                        saveFavorites(favorites + place)
+                        favoriteSearch = ""
+                        searchResults = emptyList()
+                    },
+                    onSelect = { place -> locationLabel = place; selected = 1 },
+                    onRename = { old, new -> saveFavorites(favorites.map { if (it == old) new else it }) },
+                    onDelete = { place -> saveFavorites(favorites - place) },
+                    onUseGps = { requestPhoneLocation(); selected = 1 }
+                )
+            }
         }
         if (settingsOpen) AlertDialog(
             onDismissRequest = { settingsOpen = false }, title = { Text("Настройки") },
@@ -183,54 +225,108 @@ private fun WeatherApp() {
             },
             confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Готово") } }
         )
-        if ( placesOpen ) AlertDialog(
-            onDismissRequest = { placesOpen = false },
-            title = { Text("Местоположение") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = searchText, onValueChange = { searchText = it },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
-                        label = { Text("Населённый пункт") },
-                        trailingIcon = {
-                            TextButton(enabled = searchText.isNotBlank() && !searching, onClick = {
-                                scope.launch {
-                                    searching = true
-                                    searchResults = findPlaces(searchText.trim())
-                                    searching = false
-                                }
-                            }) { Text("Найти") }
-                        })
-                    if (searching) CircularProgressIndicator(Modifier.size(24.dp))
-                    searchResults.forEach { place ->
-                        Row(Modifier.fillMaxWidth().clickable {
-                            locationLabel = place
-                            placesOpen = false
-                            searchText = ""
-                            searchResults = emptyList()
-                        }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+
+    }
+}
+
+
+@Composable
+private fun FavoritesScreen(
+    modifier: Modifier = Modifier,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    results: List<String>,
+    searching: Boolean,
+    favorites: List<String>,
+    onAdd: (String) -> Unit,
+    onSelect: (String) -> Unit,
+    onRename: (String, String) -> Unit,
+    onDelete: (String) -> Unit,
+    onUseGps: () -> Unit
+) {
+    var editingPlace by remember { mutableStateOf<String?>(null) }
+    var editedName by remember { mutableStateOf("") }
+
+    Column(modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
+        Text("Избранные населённые пункты", Modifier.padding(top = 20.dp, bottom = 12.dp),
+            fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        OutlinedTextField(
+            value = query, onValueChange = onQueryChange, modifier = Modifier.fillMaxWidth(),
+            singleLine = true, label = { Text("Найти населённый пункт") },
+            placeholder = { Text("Начните вводить название…") },
+            leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) }
+        )
+        Text("Подсказки из базы геокодера появятся автоматически после ввода двух букв.",
+            Modifier.padding(top = 5.dp, bottom = 8.dp), fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
+        if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (results.isNotEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column {
+                    results.forEach { place ->
+                        Row(Modifier.fillMaxWidth().clickable { onAdd(place) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
                             Text(place, Modifier.weight(1f))
-                            TextButton(onClick = { saveFavorites(favorites + place) }) { Text("☆") }
+                            TextButton(onClick = { onAdd(place) }) { Text("Добавить") }
                         }
-                    }
-                    if (favorites.isNotEmpty()) {
-                        HorizontalDivider()
-                        Text("Избранное", fontWeight = FontWeight.SemiBold)
-                        favorites.forEach { place ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(place, Modifier.weight(1f).clickable {
-                                    locationLabel = place; placesOpen = false
-                                }.padding(vertical = 7.dp))
-                                TextButton(onClick = { saveFavorites(favorites - place) }) { Text("Убрать") }
-                            }
-                        }
-                    }
-                    HorizontalDivider()
-                    TextButton(onClick = { placesOpen = false; requestPhoneLocation() }) {
-                        Text("Вернуться к GPS телефона")
                     }
                 }
+            }
+        } else if (query.trim().length >= 2 && !searching) {
+            Text("Ничего не найдено. Попробуйте уточнить название.", fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
+        }
+        Spacer(Modifier.height(18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Сохранённые места", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text("${favorites.size}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+        }
+        if (favorites.isEmpty()) {
+            Text("Пока здесь пусто. Найдите город или населённый пункт выше и добавьте его в избранное.",
+                Modifier.padding(top = 12.dp), fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
+        } else {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                favorites.forEach { place ->
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Row(Modifier.fillMaxWidth().padding(start = 13.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).clickable { onSelect(place) }.padding(vertical = 5.dp)) {
+                                Text(place, fontWeight = FontWeight.Medium)
+                                Text("Нажмите, чтобы открыть", fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
+                            }
+                            TextButton(onClick = { editingPlace = place; editedName = place }) { Text("Изменить") }
+                            TextButton(onClick = { onDelete(place) }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = onUseGps, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.LocationOn, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Вернуться к местоположению телефона")
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+    if (editingPlace != null) {
+        AlertDialog(
+            onDismissRequest = { editingPlace = null },
+            title = { Text("Изменить название") },
+            text = { OutlinedTextField(value = editedName, onValueChange = { editedName = it },
+                singleLine = true, label = { Text("Название") }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val old = editingPlace
+                    val new = editedName.trim()
+                    if (old != null && new.isNotBlank()) onRename(old, new)
+                    editingPlace = null
+                }, enabled = editedName.isNotBlank()) { Text("Сохранить") }
             },
-            confirmButton = { TextButton(onClick = { placesOpen = false }) { Text("Закрыть") } }
+            dismissButton = { TextButton(onClick = { editingPlace = null }) { Text("Отмена") } }
         )
     }
 }
