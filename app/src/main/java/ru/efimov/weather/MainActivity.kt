@@ -1,6 +1,18 @@
 package ru.efimov.weather
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.widget.Toast
+import java.util.Locale
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
@@ -39,8 +51,50 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun WeatherApp() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE) }
     var selected by remember { mutableIntStateOf(1) }
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
+    var locationLabel by remember { mutableStateOf("Моё местоположение") }
+    var settingsOpen by remember { mutableStateOf(false) }
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val dark = when (themeMode) {
+        "light" -> false
+        "dark" -> true
+        else -> systemDark
+    }
+
+    val readLocation: () -> Unit = {
+        try {
+            val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val last = manager.getProviders(true).mapNotNull { provider ->
+                try { manager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
+            }.maxByOrNull { it.time }
+            if (last != null) {
+                locationLabel = String.format(Locale.getDefault(), "%.4f, %.4f", last.latitude, last.longitude)
+            } else {
+                Toast.makeText(context, "Пока нет сохранённых координат. Включите геолокацию и попробуйте ещё раз.", Toast.LENGTH_LONG).show()
+            }
+        } catch (_: Exception) {
+            Toast.makeText(context, "Не удалось определить местоположение.", Toast.LENGTH_LONG).show()
+        }
+    }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        if (result.values.any { it }) readLocation()
+        else Toast.makeText(context, "Для определения местоположения нужно разрешить доступ.", Toast.LENGTH_LONG).show()
+    }
+    val requestLocation = {
+        val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fine || coarse) readLocation()
+        else locationPermissionLauncher.launch(arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ))
+    }
+
     val scheme = if (dark) darkColorScheme(primary = Color(0xFF8CCBE5)) else lightColorScheme(
         primary = SkyBlue,
         background = PageLight,
@@ -68,14 +122,55 @@ private fun WeatherApp() {
                 }
             }
         ) { padding ->
-            if (selected == 1) HomeScreen(Modifier.padding(padding))
-            else GraphsScreen(Modifier.padding(padding))
+            if (selected == 1) HomeScreen(
+                Modifier.padding(padding),
+                locationLabel = locationLabel,
+                onSettingsClick = { settingsOpen = true },
+                onLocationClick = requestLocation
+            ) else GraphsScreen(Modifier.padding(padding))
+        }
+        if (settingsOpen) {
+            AlertDialog(
+                onDismissRequest = { settingsOpen = false },
+                title = { Text("Настройки") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Оформление", fontWeight = FontWeight.SemiBold)
+                        listOf("system" to "Как в системе", "light" to "Светлая", "dark" to "Тёмная").forEach { option ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    themeMode = option.first
+                                    prefs.edit().putString("theme_mode", option.first).apply()
+                                }.padding(vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = themeMode == option.first,
+                                    onClick = {
+                                        themeMode = option.first
+                                        prefs.edit().putString("theme_mode", option.first).apply()
+                                    }
+                                )
+                                Text(option.second)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { settingsOpen = false }) { Text("Готово") }
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun HomeScreen(modifier: Modifier = Modifier) {
+private fun HomeScreen(
+    modifier: Modifier = Modifier,
+    locationLabel: String,
+    onSettingsClick: () -> Unit,
+    onLocationClick: () -> Unit
+) {
     Column(
         modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
@@ -85,9 +180,9 @@ private fun HomeScreen(modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            IconButton(onClick = {}) { Icon(Icons.Default.Settings, "Настройки") }
-            Text("Южное Бутово", fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            IconButton(onClick = {}) { Icon(Icons.Default.LocationOn, "Местоположение") }
+            IconButton(onClick = onSettingsClick) { Icon(Icons.Default.Settings, "Настройки") }
+            Text(locationLabel, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            IconButton(onClick = onLocationClick) { Icon(Icons.Default.LocationOn, "Определить местоположение") }
         }
         Column(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)
