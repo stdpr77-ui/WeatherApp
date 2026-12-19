@@ -19,7 +19,6 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      WEATHERAPP_KEYSTORE_BASE64: ${{ secrets.WEATHERAPP_KEYSTORE_BASE64 }}
 
     steps:
       - name: Checkout repository
@@ -47,52 +46,32 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Restore persistent debug signing key
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: weatherapp-debug-keystore-v1
-
-      - name: Locate the persistent new signing key
+      - name: Restore signing key from GitHub Secret
         shell: bash
+        env:
+          WEATHERAPP_KEYSTORE_BASE64: ${{ secrets.WEATHERAPP_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           expected="07cfcdcf30c6406a53794427edf45eddb0ca2e967b1f5369dfb9e6cc68ff7fad"
-          found=""
-          while IFS= read -r -d '' candidate; do
-            fingerprint="$(keytool -list -v -keystore "$candidate" -storepass android -alias androiddebugkey 2>/dev/null | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]' || true)"
-            if [ -n "$fingerprint" ]; then
-              echo "Found debug keystore: $candidate (SHA-256: $fingerprint)"
-            fi
-            if [ "$fingerprint" = "$expected" ]; then
-              found="$candidate"
-              break
-            fi
-          done < <(find "$HOME" "$GITHUB_WORKSPACE" -type f -name debug.keystore -print0 2>/dev/null)
-          if [ -z "$found" ]; then
-            echo "::error::The persistent signing key was not found in the Actions cache. Refusing to create an APK with an unstable signature."
+          if [ -z "${WEATHERAPP_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::WEATHERAPP_KEYSTORE_BASE64 secret is missing. Refusing to build an APK."
             exit 1
           fi
-          echo "WEATHERAPP_DEBUG_KEYSTORE=$found" >> "$GITHUB_ENV"
-          echo "Persistent signing key selected: $found"
 
-      - name: Prepare one-time signing key transfer
-        if: ${{ env.WEATHERAPP_KEYSTORE_BASE64 == '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          base64 -w 0 "$WEATHERAPP_DEBUG_KEYSTORE" > weatherapp-keystore-base64.txt
-          echo
-          echo "Prepared a one-time private signing-key transfer artifact."
+          mkdir -p "$HOME/.android"
+          keystore="$HOME/.android/weatherapp-signing.keystore"
+          printf '%s' "$WEATHERAPP_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
 
-      - name: Upload one-time signing key transfer
-        if: ${{ env.WEATHERAPP_KEYSTORE_BASE64 == '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: WeatherApp-signing-key-transfer
-          path: weatherapp-keystore-base64.txt
-          if-no-files-found: error
-          retention-days: 1
+          fingerprint="$(keytool -list -v -keystore "$keystore" -storepass android -alias androiddebugkey 2>/dev/null | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [ "$fingerprint" != "$expected" ]; then
+            rm -f "$keystore"
+            echo "::error::The signing key from GitHub Secret is invalid or has an unexpected certificate fingerprint."
+            exit 1
+          fi
+
+          echo "WEATHERAPP_DEBUG_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+          echo "Signing key restored from GitHub Secret; certificate fingerprint verified."
 
       - name: Build APK with the persistent signing key
         run: gradle :app:assembleDebug --no-daemon
@@ -107,7 +86,7 @@ jobs:
           fingerprint="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           expected="07cfcdcf30c6406a53794427edf45eddb0ca2e967b1f5369dfb9e6cc68ff7fad"
           if [ "$fingerprint" != "$expected" ]; then
-            echo "::error::APK signing certificate does not match the currently installed app."
+            echo "::error::APK signing certificate does not match the persistent signing key."
             exit 1
           fi
 
