@@ -75,6 +75,24 @@ jobs:
           echo "WEATHERAPP_DEBUG_KEYSTORE=$found" >> "$GITHUB_ENV"
           echo "Persistent signing key selected: $found"
 
+      - name: Prepare one-time signing key transfer
+        if: ${{ secrets.WEATHERAPP_KEYSTORE_BASE64 == '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 -w 0 "$WEATHERAPP_DEBUG_KEYSTORE" > weatherapp-keystore-base64.txt
+          echo
+          echo "Prepared a one-time private signing-key transfer artifact."
+
+      - name: Upload one-time signing key transfer
+        if: ${{ secrets.WEATHERAPP_KEYSTORE_BASE64 == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: WeatherApp-signing-key-transfer
+          path: weatherapp-keystore-base64.txt
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Build APK with the persistent signing key
         run: gradle :app:assembleDebug --no-daemon
 
