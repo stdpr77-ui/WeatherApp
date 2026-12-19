@@ -60,7 +60,7 @@ private val PageLight = Color(0xFFF0F1F2)
 
 private fun cleanPlaceName(value: String?): String? = value
     ?.trim()
-    ?.replace(Regex("(?U)[\\p{P}\\s]+$"), "")
+    ?.trimEnd(',', '،', ';', ':')
     ?.trim()
     ?.takeIf { it.isNotBlank() }
 
@@ -232,7 +232,7 @@ private fun WeatherApp() {
 
             if (bestLocation != null) {
                 // Не показываем координаты и промежуточные названия: обновляем заголовок один раз.
-                val name = withTimeoutOrNull(2500L) {
+                val name = withTimeoutOrNull(8000L) {
                     resolveCoordinates(bestLocation.latitude, bestLocation.longitude)
                 }
                 locationLabel = cleanPlaceName(name) ?: "Моё местоположение"
