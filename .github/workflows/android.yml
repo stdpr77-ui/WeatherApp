@@ -52,21 +52,45 @@ jobs:
           path: ~/.android/debug.keystore
           key: weatherapp-debug-keystore-v1
 
-      - name: Create debug signing key if missing
+      - name: Locate the original signing key
+        shell: bash
         run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          set -euo pipefail
+          expected="7cc5516b88d00e76eea0d66cc24d16c2db4f55bdbee9dcfabbb80096655cefe2"
+          found=""
+          while IFS= read -r -d '' candidate; do
+            fingerprint="$(keytool -list -v -keystore "$candidate" -storepass android -alias androiddebugkey 2>/dev/null | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]' || true)"
+            if [ -n "$fingerprint" ]; then
+              echo "Found debug keystore: $candidate (SHA-256: $fingerprint)"
+            fi
+            if [ "$fingerprint" = "$expected" ]; then
+              found="$candidate"
+              break
+            fi
+          done < <(find "$HOME" "$GITHUB_WORKSPACE" -type f -name debug.keystore -print0 2>/dev/null)
+          if [ -z "$found" ]; then
+            echo "::error::The original signing key for the installed app was not found. Refusing to create an incompatible APK."
+            exit 1
           fi
+          echo "WEATHERAPP_DEBUG_KEYSTORE=$found" >> "$GITHUB_ENV"
+          echo "Original signing key selected: $found"
 
-      - name: Build debug APK
+      - name: Build APK with the original signing key
         run: gradle :app:assembleDebug --no-daemon
+
+      - name: Verify APK package, version and signing certificate
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 1
+          fingerprint="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          expected="7cc5516b88d00e76eea0d66cc24d16c2db4f55bdbee9dcfabbb80096655cefe2"
+          if [ "$fingerprint" != "$expected" ]; then
+            echo "::error::APK signing certificate does not match the currently installed app."
+            exit 1
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
