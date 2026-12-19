@@ -54,114 +54,180 @@ class MainActivity : ComponentActivity() {
 private fun WeatherApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
     var selected by remember { mutableIntStateOf(1) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
-    var locationLabel by remember { mutableStateOf("Моё местоположение") }
+    var locationLabel by remember { mutableStateOf("Определяем местоположение…") }
     var settingsOpen by remember { mutableStateOf(false) }
+    var placesOpen by remember { mutableStateOf(false) }
+    var searchText by remember { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<String>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var favorites by remember { mutableStateOf(prefs.getStringSet("favorite_places", emptySet())?.toList() ?: emptyList()) }
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-    val dark = when (themeMode) {
-        "light" -> false
-        "dark" -> true
-        else -> systemDark
+    val dark = when (themeMode) { "light" -> false; "dark" -> true; else -> systemDark }
+    val scheme = if (dark) darkColorScheme(
+        primary = Color(0xFF8CCBE5), background = Color(0xFF000000),
+        surface = Color(0xFF121212), surfaceVariant = Color(0xFF1C1C1C),
+        onBackground = Color(0xFFF2F2F2), onSurface = Color(0xFFF2F2F2)
+    ) else lightColorScheme(
+        primary = SkyBlue, background = PageLight, surface = Color.White,
+        onBackground = Color(0xFF30343A), onSurface = Color(0xFF30343A)
+    )
+
+    fun saveFavorites(items: List<String>) {
+        favorites = items.distinct()
+        prefs.edit().putStringSet("favorite_places", favorites.toSet()).apply()
     }
 
-    val readLocation: () -> Unit = {
+    suspend fun resolveCoordinates(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
+        try {
+            if (!Geocoder.isPresent()) return@withContext null
+            @Suppress("DEPRECATION")
+            Geocoder(context, Locale.getDefault()).getFromLocation(lat, lon, 1)
+                ?.firstOrNull()?.let { address ->
+                    address.locality ?: address.subAdminArea ?: address.subLocality ?: address.adminArea
+                }
+        } catch (_: Exception) { null }
+    }
+
+    suspend fun findPlaces(query: String): List<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!Geocoder.isPresent()) return@withContext emptyList()
+            @Suppress("DEPRECATION")
+            Geocoder(context, Locale.getDefault()).getFromLocationName(query, 8)
+                ?.mapNotNull { a ->
+                    val name = a.locality ?: a.subAdminArea ?: a.subLocality ?: a.adminArea
+                    name?.let { if (a.adminArea != null && a.adminArea != it) "$it, ${a.adminArea}" else it }
+                }?.distinct() ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    suspend fun loadPhoneLocation() {
+        val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            locationLabel = "Моё местоположение"
+            return
+        }
         try {
             val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             val last = manager.getProviders(true).mapNotNull { provider ->
                 try { manager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
             }.maxByOrNull { it.time }
             if (last != null) {
-                locationLabel = String.format(Locale.getDefault(), "%.4f, %.4f", last.latitude, last.longitude)
+                val name = resolveCoordinates(last.latitude, last.longitude)
+                locationLabel = name ?: String.format(Locale.getDefault(), "%.4f, %.4f", last.latitude, last.longitude)
             } else {
-                Toast.makeText(context, "Пока нет сохранённых координат. Включите геолокацию и попробуйте ещё раз.", Toast.LENGTH_LONG).show()
+                locationLabel = "Моё местоположение"
+                Toast.makeText(context, "Нет сохранённого GPS-местоположения. Включите геолокацию.", Toast.LENGTH_LONG).show()
             }
         } catch (_: Exception) {
-            Toast.makeText(context, "Не удалось определить местоположение.", Toast.LENGTH_LONG).show()
+            locationLabel = "Моё местоположение"
         }
     }
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
+
+    val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        if (result.values.any { it }) readLocation()
-        else Toast.makeText(context, "Для определения местоположения нужно разрешить доступ.", Toast.LENGTH_LONG).show()
+        if (result.values.any { it }) scope.launch { loadPhoneLocation() }
+        else Toast.makeText(context, "Разрешите доступ к местоположению для определения города.", Toast.LENGTH_LONG).show()
     }
-    val requestLocation = {
+    fun requestPhoneLocation() {
         val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (fine || coarse) readLocation()
-        else locationPermissionLauncher.launch(arrayOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ))
+        if (fine || coarse) scope.launch { loadPhoneLocation() }
+        else permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
-    val scheme = if (dark) darkColorScheme(primary = Color(0xFF8CCBE5)) else lightColorScheme(
-        primary = SkyBlue,
-        background = PageLight,
-        surface = Color.White,
-        onBackground = Color(0xFF30343A),
-        onSurface = Color(0xFF30343A)
-    )
+    LaunchedEffect(Unit) { requestPhoneLocation() }
+
     MaterialTheme(colorScheme = scheme) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    NavigationBarItem(
-                        selected = selected == 0,
-                        onClick = { selected = 0 },
-                        icon = { Text("▥", fontSize = 21.sp) },
-                        label = { Text("Графики") }
-                    )
-                    NavigationBarItem(
-                        selected = selected == 1,
-                        onClick = { selected = 1 },
-                        icon = { Text("⌂", fontSize = 23.sp) },
-                        label = { Text("Главная") }
-                    )
+                    NavigationBarItem(selected = selected == 0, onClick = { selected = 0 },
+                        icon = { Text("▥", fontSize = 21.sp) }, label = { Text("Графики") })
+                    NavigationBarItem(selected = selected == 1, onClick = { selected = 1 },
+                        icon = { Text("⌂", fontSize = 23.sp) }, label = { Text("Главная") })
                 }
             }
         ) { padding ->
             if (selected == 1) HomeScreen(
-                Modifier.padding(padding),
-                locationLabel = locationLabel,
+                Modifier.padding(padding), locationLabel = locationLabel,
                 onSettingsClick = { settingsOpen = true },
-                onLocationClick = requestLocation
+                onLocationClick = { placesOpen = true }
             ) else GraphsScreen(Modifier.padding(padding))
         }
-        if (settingsOpen) {
-            AlertDialog(
-                onDismissRequest = { settingsOpen = false },
-                title = { Text("Настройки") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Оформление", fontWeight = FontWeight.SemiBold)
-                        listOf("system" to "Как в системе", "light" to "Светлая", "dark" to "Тёмная").forEach { option ->
-                            Row(
-                                Modifier.fillMaxWidth().clickable {
-                                    themeMode = option.first
-                                    prefs.edit().putString("theme_mode", option.first).apply()
-                                }.padding(vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = themeMode == option.first,
-                                    onClick = {
-                                        themeMode = option.first
-                                        prefs.edit().putString("theme_mode", option.first).apply()
-                                    }
-                                )
-                                Text(option.second)
+        if (settingsOpen) AlertDialog(
+            onDismissRequest = { settingsOpen = false }, title = { Text("Настройки") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Оформление", fontWeight = FontWeight.SemiBold)
+                    listOf("system" to "Как в системе", "light" to "Светлая", "dark" to "Тёмная").forEach { option ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            themeMode = option.first; prefs.edit().putString("theme_mode", option.first).apply()
+                        }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = themeMode == option.first, onClick = {
+                                themeMode = option.first; prefs.edit().putString("theme_mode", option.first).apply()
+                            })
+                            Text(option.second)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Готово") } }
+        )
+        if ( placesOpen ) AlertDialog(
+            onDismissRequest = { placesOpen = false },
+            title = { Text("Местоположение") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = searchText, onValueChange = { searchText = it },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text("Населённый пункт") },
+                        trailingIcon = {
+                            TextButton(enabled = searchText.isNotBlank() && !searching, onClick = {
+                                scope.launch {
+                                    searching = true
+                                    searchResults = findPlaces(searchText.trim())
+                                    searching = false
+                                }
+                            }) { Text("Найти") }
+                        })
+                    if (searching) CircularProgressIndicator(Modifier.size(24.dp))
+                    searchResults.forEach { place ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            locationLabel = place
+                            placesOpen = false
+                            searchText = ""
+                            searchResults = emptyList()
+                        }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(place, Modifier.weight(1f))
+                            TextButton(onClick = { saveFavorites(favorites + place) }) { Text("☆") }
+                        }
+                    }
+                    if (favorites.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text("Избранное", fontWeight = FontWeight.SemiBold)
+                        favorites.forEach { place ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(place, Modifier.weight(1f).clickable {
+                                    locationLabel = place; placesOpen = false
+                                }.padding(vertical = 7.dp))
+                                TextButton(onClick = { saveFavorites(favorites - place) }) { Text("Убрать") }
                             }
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { settingsOpen = false }) { Text("Готово") }
+                    HorizontalDivider()
+                    TextButton(onClick = { placesOpen = false; requestPhoneLocation() }) {
+                        Text("Вернуться к GPS телефона")
+                    }
                 }
-            )
-        }
+            },
+            confirmButton = { TextButton(onClick = { placesOpen = false }) { Text("Закрыть") } }
+        )
     }
 }
 
