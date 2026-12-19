@@ -60,21 +60,15 @@ private val PageLight = Color(0xFFF0F1F2)
 
 private fun cleanPlaceName(value: String?): String? = value
     ?.trim()
-    // Удаляем в конце любые разделители и невидимые форматирующие символы,
-    // включая пунктуацию и Unicode-пробелы, которые могли прийти из геокодера.
+    // Удаляем завершающие разделители и невидимые Unicode-символы.
+    // Кавычки внутри названия сохраняем: например, "Березкино".
     ?.trimEnd { ch ->
         ch.isWhitespace() ||
-            Character.getType(ch).toInt() in setOf(
-                Character.CONNECTOR_PUNCTUATION.toInt(),
-                Character.DASH_PUNCTUATION.toInt(),
-                Character.START_PUNCTUATION.toInt(),
-                Character.END_PUNCTUATION.toInt(),
-                Character.INITIAL_QUOTE_PUNCTUATION.toInt(),
-                Character.FINAL_QUOTE_PUNCTUATION.toInt(),
-                Character.OTHER_PUNCTUATION.toInt(),
-                Character.SPACE_SEPARATOR.toInt(),
-                Character.FORMAT.toInt()
-            )
+            Character.isSpaceChar(ch) ||
+            ch == ',' || ch == '，' || ch == '、' || ch == ';' || ch == '；' ||
+            ch == ':' || ch == '：' ||
+            Character.getType(ch).toInt() == Character.FORMAT.toInt() ||
+            Character.getType(ch).toInt() == Character.CONTROL.toInt()
     }
     ?.takeIf { it.isNotBlank() }
 
@@ -376,7 +370,7 @@ private fun FavoritesScreen(
     var editingPlace by remember { mutableStateOf<String?>(null) }
     var editedName by remember { mutableStateOf("") }
 
-    Column(modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
+    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Text("Избранные населённые пункты", Modifier.padding(top = 6.dp, bottom = 10.dp),
             fontSize = 21.sp, fontWeight = FontWeight.Bold)
         OutlinedTextField(
@@ -477,7 +471,7 @@ private fun HomeScreen(
     ) {
         Column(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding()
+                
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
@@ -590,7 +584,7 @@ private fun SectionCard(title: String? = null, content: @Composable ColumnScope.
 
 @Composable
 private fun GraphsScreen(modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().statusBarsPadding()) {
+    Column(modifier.fillMaxSize()) {
         Text("Графики", Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 12.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
