@@ -19,6 +19,7 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      WEATHERAPP_KEYSTORE_BASE64: ${{ secrets.WEATHERAPP_KEYSTORE_BASE64 }}
 
     steps:
       - name: Checkout repository
@@ -76,7 +77,7 @@ jobs:
           echo "Persistent signing key selected: $found"
 
       - name: Prepare one-time signing key transfer
-        if: ${{ secrets.WEATHERAPP_KEYSTORE_BASE64 == '' }}
+        if: ${{ env.WEATHERAPP_KEYSTORE_BASE64 == '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -85,7 +86,7 @@ jobs:
           echo "Prepared a one-time private signing-key transfer artifact."
 
       - name: Upload one-time signing key transfer
-        if: ${{ secrets.WEATHERAPP_KEYSTORE_BASE64 == '' }}
+        if: ${{ env.WEATHERAPP_KEYSTORE_BASE64 == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: WeatherApp-signing-key-transfer
