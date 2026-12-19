@@ -5,6 +5,9 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.location.Location
+import android.location.LocationListener
+import android.os.Looper
 import android.location.Geocoder
 import android.widget.Toast
 import java.util.Locale
@@ -12,6 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -145,6 +151,34 @@ private fun WeatherApp() {
         } catch (_: Exception) { emptyList() }
     }
 
+    @Suppress("DEPRECATION")
+    suspend fun requestFreshLocation(
+        manager: LocationManager,
+        provider: String,
+        timeoutMs: Long
+    ): Location? = withTimeoutOrNull(timeoutMs) {
+        suspendCancellableCoroutine { continuation ->
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    if (continuation.isActive) continuation.resume(location)
+                    try { manager.removeUpdates(this) } catch (_: Exception) {}
+                }
+                @Deprecated("Deprecated in Android")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            try {
+                manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                continuation.invokeOnCancellation {
+                    try { manager.removeUpdates(listener) } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {
+                if (continuation.isActive) continuation.resume(null)
+            }
+        }
+    }
+
     suspend fun loadPhoneLocation() {
         val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -152,20 +186,40 @@ private fun WeatherApp() {
             locationLabel = "Моё местоположение"
             return
         }
+        locationLabel = "Определяем точное местоположение…"
         try {
             val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val last = manager.getProviders(true).mapNotNull { provider ->
-                try { manager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
-            }.maxByOrNull { it.time }
-            if (last != null) {
-                val name = resolveCoordinates(last.latitude, last.longitude)
-                locationLabel = name ?: String.format(Locale.getDefault(), "%.4f, %.4f", last.latitude, last.longitude)
+            var current: Location? = null
+
+            // Сначала запрашиваем новое измерение, а не используем старые координаты.
+            if (fine && manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                current = requestFreshLocation(manager, LocationManager.GPS_PROVIDER, 9000L)
+            }
+            // Если GPS недоступен/не ответил, пробуем актуальную сетевую геолокацию.
+            if (current == null && manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                current = requestFreshLocation(manager, LocationManager.NETWORK_PROVIDER, 6000L)
+            }
+            // Последний резерв — сохранённая координата с явной проверкой её возраста.
+            if (current == null) {
+                current = manager.getProviders(true).mapNotNull { provider ->
+                    try { manager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
+                }.maxByOrNull { it.time }
+            }
+
+            if (current != null) {
+                val ageMinutes = ((System.currentTimeMillis() - current.time).coerceAtLeast(0L)) / 60000L
+                val name = resolveCoordinates(current.latitude, current.longitude)
+                locationLabel = name ?: String.format(Locale.getDefault(), "%.4f, %.4f", current.latitude, current.longitude)
+                if (ageMinutes > 15) {
+                    Toast.makeText(context, "Не удалось получить свежие координаты. Показано последнее сохранённое местоположение.", Toast.LENGTH_LONG).show()
+                }
             } else {
                 locationLabel = "Моё местоположение"
-                Toast.makeText(context, "Нет сохранённого GPS-местоположения. Включите геолокацию.", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Не удалось получить координаты. Проверьте, включена ли геолокация.", Toast.LENGTH_LONG).show()
             }
         } catch (_: Exception) {
             locationLabel = "Моё местоположение"
+            Toast.makeText(context, "Не удалось определить местоположение телефона.", Toast.LENGTH_LONG).show()
         }
     }
 
