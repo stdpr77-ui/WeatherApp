@@ -85,20 +85,51 @@ private fun WeatherApp() {
     }
 
     suspend fun resolveCoordinates(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
+        // OpenStreetMap обычно знает район/микрорайон точнее системного Android Geocoder.
+        try {
+            val url = java.net.URL(
+                "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=16&addressdetails=1&accept-language=ru"
+            )
+            val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 7000
+                readTimeout = 7000
+                setRequestProperty("User-Agent", "WeatherApp Android weather app")
+            }
+            val json = connection.inputStream.bufferedReader().use { org.json.JSONObject(it.readText()) }
+            connection.disconnect()
+            val address = json.optJSONObject("address")
+            if (address != null) {
+                fun first(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
+                    address.optString(key).takeIf { it.isNotBlank() && it != "null" }
+                }
+                val district = first("suburb", "neighbourhood", "city_district", "quarter", "borough")
+                val city = first("city", "town", "village", "municipality")
+                if (!district.isNullOrBlank()) {
+                    return@withContext if (!city.isNullOrBlank() && !district.equals(city, true)) "$district, $city" else district
+                }
+                if (!city.isNullOrBlank()) return@withContext city
+            }
+        } catch (_: Exception) {
+            // При недоступности сервиса используем системный Geocoder ниже.
+        }
+
         try {
             if (!Geocoder.isPresent()) return@withContext null
             @Suppress("DEPRECATION")
-            Geocoder(context, Locale.getDefault()).getFromLocation(lat, lon, 1)
-                ?.firstOrNull()?.let { address ->
-                    val district = address.subLocality ?: address.subAdminArea
-                    val city = address.locality ?: address.subAdminArea ?: address.adminArea
+            Geocoder(context, Locale("ru")).getFromLocation(lat, lon, 5)
+                ?.asSequence()
+                ?.mapNotNull { address ->
+                    val district = address.subLocality?.takeIf { it.isNotBlank() }
+                    val city = address.locality?.takeIf { it.isNotBlank() }
+                        ?: address.adminArea?.takeIf { it.isNotBlank() }
                     when {
-                        !district.isNullOrBlank() && !city.isNullOrBlank() && !district.equals(city, true) -> "$district, $city"
-                        !district.isNullOrBlank() -> district
-                        !city.isNullOrBlank() -> city
-                        else -> address.adminArea
+                        district != null && city != null && !district.equals(city, true) -> "$district, $city"
+                        district != null -> district
+                        city != null -> city
+                        else -> null
                     }
-                }
+                }?.firstOrNull()
         } catch (_: Exception) { null }
     }
 
@@ -453,6 +484,8 @@ private fun GraphsScreen(modifier: Modifier = Modifier) {
             GraphCard("Осадки, мм/12ч", SkyBlue, null, "Количество осадков")
             GraphCard("Ветер и порывы, м/с", Color(0xFF5598C8), Color(0xFF77AFC9), "Скорость / порывы")
             GraphCard("Давление, мм рт.ст.", Color(0xFF63A879), null, "Атмосферное давление")
+            GraphCard("Влажность воздуха, %", Color(0xFF5598C8), null,
+                "Реальные данные появятся после подключения источника прогноза", showLine = false)
             Text("Графики будут построены по проверенным данным ICON-RU после подключения источника.",
                 Modifier.padding(6.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
         }
@@ -460,7 +493,7 @@ private fun GraphsScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun GraphCard(title: String, first: Color, second: Color?, subtitle: String) {
+private fun GraphCard(title: String, first: Color, second: Color?, subtitle: String, showLine: Boolean = true) {
     SectionCard(title) {
         Text("Данные пока не загружены", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
         Canvas(Modifier.fillMaxWidth().height(100.dp)) {
@@ -472,20 +505,22 @@ private fun GraphCard(title: String, first: Color, second: Color?, subtitle: Str
                 val y = top + (bottom - top) * i / 3
                 drawLine(Color.LightGray.copy(alpha = .55f), Offset(left, y), Offset(right, y), 1f)
             }
-            val points = listOf(.68f, .43f, .58f, .27f, .38f, .18f)
-            val path = Path()
-            points.forEachIndexed { i, v ->
-                val p = Offset(left + (right-left)*i/(points.size-1), top+(bottom-top)*v)
-                if (i == 0) path.moveTo(p.x,p.y) else path.lineTo(p.x,p.y)
-            }
-            drawPath(path, first, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
-            second?.let {
-                val p2 = Path()
-                points.reversed().forEachIndexed { i, v ->
-                    val p = Offset(left + (right-left)*i/(points.size-1), top+(bottom-top)*(1f-v))
-                    if (i == 0) p2.moveTo(p.x,p.y) else p2.lineTo(p.x,p.y)
+            if (showLine) {
+                val points = listOf(.68f, .43f, .58f, .27f, .38f, .18f)
+                val path = Path()
+                points.forEachIndexed { i, v ->
+                    val p = Offset(left + (right-left)*i/(points.size-1), top+(bottom-top)*v)
+                    if (i == 0) path.moveTo(p.x,p.y) else path.lineTo(p.x,p.y)
                 }
-                drawPath(p2, it, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
+                drawPath(path, first, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
+                second?.let {
+                    val p2 = Path()
+                    points.reversed().forEachIndexed { i, v ->
+                        val p = Offset(left + (right-left)*i/(points.size-1), top+(bottom-top)*(1f-v))
+                        if (i == 0) p2.moveTo(p.x,p.y) else p2.lineTo(p.x,p.y)
+                    }
+                    drawPath(p2, it, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
+                }
             }
         }
         Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
