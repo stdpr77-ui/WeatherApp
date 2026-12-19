@@ -47,11 +47,14 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.font.FontWeight
@@ -148,13 +151,10 @@ private fun WeatherApp() {
                 }
                 val district = first("suburb", "neighbourhood", "city_district", "quarter", "borough")
                 val city = first("city", "town", "village", "municipality")
-                val result = when {
-                    !district.isNullOrBlank() && !city.isNullOrBlank() && !district.equals(city, true) -> "$district, $city"
-                    !district.isNullOrBlank() -> district
-                    !city.isNullOrBlank() -> city
-                    else -> null
-                }
-                locationDebug += "\nВыбранный район = [$district]\nВыбранный город = [$city]\nРезультат до финальной очистки = [$result]"
+                // Если найден конкретный посёлок/район, не добавляем к нему
+                // административный муниципалитет: он только удлиняет подпись.
+                val result = district ?: city
+                locationDebug += "\nВыбранный район = [$district]\nМуниципалитет/город = [$city]\nПравило подписи: район имеет приоритет; муниципалитет используется только при отсутствии района.\nРезультат = [$result]"
                 Log.d("WeatherLocation", "Nominatim selected district=[$district], city=[$city], result=[$result]")
                 if (result != null) return@withContext result
             }
@@ -176,12 +176,7 @@ private fun WeatherApp() {
             val chosen = geocoderResults?.asSequence()?.mapNotNull { a ->
                 val district = cleanPlaceName(a.subLocality)
                 val city = cleanPlaceName(a.locality) ?: cleanPlaceName(a.adminArea)
-                when {
-                    district != null && city != null && !district.equals(city, true) -> "$district, $city"
-                    district != null -> district
-                    city != null -> city
-                    else -> null
-                }
+                district ?: city
             }?.firstOrNull()
             locationDebug += "\nAndroid Geocoder:\n${fallbackLines.joinToString("\n")}\nВыбранный результат = [$chosen]"
             chosen
@@ -515,6 +510,38 @@ private fun HomeScreen(
     onLocationLongClick: () -> Unit
 ) {
     val homeScrollState = rememberScrollState()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val refreshThresholdPx = with(density) { 72.dp.toPx() }
+    var pullDistance by remember { mutableFloatStateOf(0f) }
+    val refreshConnection = remember(homeScrollState, refreshThresholdPx, isRefreshing, onRefresh) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isRefreshing) return Offset.Zero
+                if (available.y > 0f && homeScrollState.value == 0) {
+                    val consumed = minOf(available.y, refreshThresholdPx - pullDistance)
+                    if (consumed > 0f) {
+                        pullDistance += consumed
+                        return Offset(0f, consumed)
+                    }
+                } else if (available.y < 0f && pullDistance > 0f) {
+                    val consumed = minOf(-available.y, pullDistance)
+                    pullDistance -= consumed
+                    return Offset(0f, -consumed)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val shouldRefresh = pullDistance >= refreshThresholdPx
+                pullDistance = 0f
+                if (shouldRefresh && !isRefreshing) {
+                    onRefresh()
+                    return Velocity(0f, available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
@@ -527,13 +554,10 @@ private fun HomeScreen(
                 fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             IconButton(onClick = onLocationClick) { Icon(Icons.Default.LocationOn, "Определить местоположение") }
         }
-        PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = onRefresh,
-            modifier = Modifier.weight(1f).fillMaxWidth()
-        ) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             Column(
                 modifier = Modifier.fillMaxSize()
+                    .nestedScroll(refreshConnection)
                     .verticalScroll(homeScrollState)
                     .padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -576,6 +600,12 @@ private fun HomeScreen(
                     }
                 }
                 Spacer(Modifier.height(2.dp))
+            }
+            if (isRefreshing || pullDistance > 0f) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(20.dp),
+                    strokeWidth = 2.dp
+                )
             }
         }
     }
