@@ -11,6 +11,7 @@ import android.location.LocationListener
 import android.os.Looper
 import android.location.Geocoder
 import android.widget.Toast
+import android.util.Log
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,7 +34,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -131,16 +131,21 @@ private fun WeatherApp() {
             val json = connection.inputStream.bufferedReader().use { org.json.JSONObject(it.readText()) }
             connection.disconnect()
             val address = json.optJSONObject("address")
+            Log.d("WeatherLocation", "Nominatim address=${address?.toString()}; display_name=${json.optString("display_name")}")
             if (address != null) {
                 fun first(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
                     cleanPlaceName(address.optString(key).takeIf { it.isNotBlank() && it != "null" })
                 }
                 val district = first("suburb", "neighbourhood", "city_district", "quarter", "borough")
                 val city = first("city", "town", "village", "municipality")
-                if (!district.isNullOrBlank()) {
-                    return@withContext if (!city.isNullOrBlank() && !district.equals(city, true)) "$district, $city" else district
+                val result = when {
+                    !district.isNullOrBlank() && !city.isNullOrBlank() && !district.equals(city, true) -> "$district, $city"
+                    !district.isNullOrBlank() -> district
+                    !city.isNullOrBlank() -> city
+                    else -> null
                 }
-                if (!city.isNullOrBlank()) return@withContext city
+                Log.d("WeatherLocation", "Nominatim selected district=[$district], city=[$city], result=[$result]")
+                if (result != null) return@withContext result
             }
         } catch (_: Exception) {
             // При недоступности сервиса используем системный Geocoder ниже.
@@ -461,6 +466,7 @@ private fun HomeScreen(
     onSettingsClick: () -> Unit,
     onLocationClick: () -> Unit
 ) {
+    val homeScrollState = rememberScrollState()
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
@@ -468,7 +474,6 @@ private fun HomeScreen(
     ) {
         Column(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
@@ -479,60 +484,55 @@ private fun HomeScreen(
                 Text(cleanPlaceName(locationLabel) ?: "Моё местоположение", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 IconButton(onClick = onLocationClick) { Icon(Icons.Default.LocationOn, "Определить местоположение") }
             }
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp)
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .verticalScroll(homeScrollState)
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                item { CurrentWeatherCard() }
-                item {
-                    Text("Демонстрационный макет · данные прогноза ещё не подключены",
-                        Modifier.padding(horizontal = 5.dp),
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = .65f),
-                        fontSize = 11.sp)
+                CurrentWeatherCard()
+                Text("Демонстрационный макет · данные прогноза ещё не подключены",
+                    Modifier.padding(horizontal = 5.dp),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = .65f),
+                    fontSize = 11.sp)
+                SectionCard(title = "Ближайшие осадки") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("☁", fontSize = 30.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("Прогноз осадков появится после подключения ICON-RU", fontWeight = FontWeight.Medium)
+                            Text("Подробный прогноз", color = SkyBlue, fontSize = 13.sp)
+                        }
+                    }
                 }
-                item {
-                    SectionCard(title = "Ближайшие осадки") {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("☁", fontSize = 30.sp)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text("Прогноз осадков появится после подключения ICON-RU", fontWeight = FontWeight.Medium)
-                                Text("Подробный прогноз", color = SkyBlue, fontSize = 13.sp)
+                SectionCard(title = "Почасовой прогноз") {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                        listOf("Сейчас", "03", "06", "09", "12", "15", "18", "21").forEachIndexed { i, hour ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(if (i == 0) hour else "$hour:00", fontSize = 12.sp)
+                                Text(listOf("☁", "☁", "🌧", "☁", "☀", "☀", "☁", "☁")[i], fontSize = 23.sp)
+                                Text("—°", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
-                item {
-                    SectionCard(title = "Почасовой прогноз") {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                            listOf("Сейчас", "03", "06", "09", "12", "15", "18", "21").forEachIndexed { i, hour ->
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(if (i == 0) hour else "$hour:00", fontSize = 12.sp)
-                                    Text(listOf("☁", "☁", "🌧", "☁", "☀", "☀", "☁", "☁")[i], fontSize = 23.sp)
-                                    Text("—°", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
+                SectionCard(title = "Прогноз на 7 дней") {
+                    listOf("Сегодня", "Сб, 20 дек.", "Вс, 21 дек.", "Пн, 22 дек.", "Вт, 23 дек.", "Ср, 24 дек.", "Чт, 25 дек.").forEachIndexed { i, day ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(day, Modifier.weight(1f), fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal)
+                            Text(listOf("☁", "🌧", "☁", "☀", "☁", "🌧", "☁")[i], fontSize = 20.sp)
+                            Spacer(Modifier.width(18.dp))
+                            Text("—° / —°", fontWeight = FontWeight.SemiBold)
                         }
+                        if (i != 6) HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
                     }
                 }
-                item {
-                    SectionCard(title = "Прогноз на 7 дней") {
-                        listOf("Сегодня", "Сб, 20 дек.", "Вс, 21 дек.", "Пн, 22 дек.", "Вт, 23 дек.", "Ср, 24 дек.", "Чт, 25 дек.").forEachIndexed { i, day ->
-                            Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(day, Modifier.weight(1f), fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal)
-                                Text(listOf("☁", "🌧", "☁", "☀", "☁", "🌧", "☁")[i], fontSize = 20.sp)
-                                Spacer(Modifier.width(18.dp))
-                                Text("—° / —°", fontWeight = FontWeight.SemiBold)
-                            }
-                            if (i != 6) HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
-                        }
-                    }
-                }
+                Spacer(Modifier.height(2.dp))
             }
         }
     }
 }
+
 @Composable
 private fun CurrentWeatherCard() {
     SectionCard {
