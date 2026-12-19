@@ -6,6 +6,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: weatherapp-android-build
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
