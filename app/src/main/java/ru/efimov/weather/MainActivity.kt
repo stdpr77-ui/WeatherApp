@@ -58,6 +58,12 @@ private val SkyBlue = Color(0xFF62AFCF)
 private val Accent = Color(0xFF9B554B)
 private val PageLight = Color(0xFFF0F1F2)
 
+private fun cleanPlaceName(value: String?): String? = value
+    ?.trim()
+    ?.replace(Regex("(?U)[\\p{P}\\s]+$"), "")
+    ?.trim()
+    ?.takeIf { it.isNotBlank() }
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val startupPrefs = getSharedPreferences("weather_settings", Context.MODE_PRIVATE)
@@ -106,12 +112,6 @@ private fun WeatherApp() {
     }
 
     suspend fun resolveCoordinates(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
-        fun cleanName(value: String?): String? = value
-            ?.trim()
-            ?.trimEnd(',', '،', ';', ':')
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-
         // OpenStreetMap обычно знает район/микрорайон точнее системного Android Geocoder.
         try {
             val url = java.net.URL(
@@ -128,7 +128,7 @@ private fun WeatherApp() {
             val address = json.optJSONObject("address")
             if (address != null) {
                 fun first(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
-                    cleanName(address.optString(key).takeIf { it.isNotBlank() && it != "null" })
+                    cleanPlaceName(address.optString(key).takeIf { it.isNotBlank() && it != "null" })
                 }
                 val district = first("suburb", "neighbourhood", "city_district", "quarter", "borough")
                 val city = first("city", "town", "village", "municipality")
@@ -147,9 +147,9 @@ private fun WeatherApp() {
             Geocoder(context, Locale("ru")).getFromLocation(lat, lon, 5)
                 ?.asSequence()
                 ?.mapNotNull { address ->
-                    val district = cleanName(address.subLocality)
-                    val city = cleanName(address.locality)
-                        ?: cleanName(address.adminArea)
+                    val district = cleanPlaceName(address.subLocality)
+                    val city = cleanPlaceName(address.locality)
+                        ?: cleanPlaceName(address.adminArea)
                     when {
                         district != null && city != null && !district.equals(city, true) -> "$district, $city"
                         district != null -> district
@@ -166,8 +166,11 @@ private fun WeatherApp() {
             @Suppress("DEPRECATION")
             Geocoder(context, Locale.getDefault()).getFromLocationName(query, 8)
                 ?.mapNotNull { a ->
-                    val name = a.locality ?: a.subAdminArea ?: a.subLocality ?: a.adminArea
-                    name?.let { if (a.adminArea != null && a.adminArea != it) "$it, ${a.adminArea}" else it }
+                    val name = cleanPlaceName(a.locality ?: a.subAdminArea ?: a.subLocality ?: a.adminArea)
+                    name?.let {
+                        val region = cleanPlaceName(a.adminArea)
+                        if (region != null && !region.equals(it, true)) "$it, $region" else it
+                    }
                 }?.distinct() ?: emptyList()
         } catch (_: Exception) { emptyList() }
     }
@@ -232,7 +235,7 @@ private fun WeatherApp() {
                 val name = withTimeoutOrNull(2500L) {
                     resolveCoordinates(bestLocation.latitude, bestLocation.longitude)
                 }
-                locationLabel = name?.takeIf { it.isNotBlank() } ?: "Моё местоположение"
+                locationLabel = cleanPlaceName(name) ?: "Моё местоположение"
             } else {
                 locationLabel = "Моё местоположение"
                 Toast.makeText(context, "Не удалось получить координаты. Проверьте настройки геолокации.", Toast.LENGTH_LONG).show()
