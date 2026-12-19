@@ -60,7 +60,8 @@ private val PageLight = Color(0xFFF0F1F2)
 
 private fun cleanPlaceName(value: String?): String? = value
     ?.trim()
-    ?.trimEnd(',', '،', ';', ':')
+    // Убираем завершающую пунктуацию вместе с обычными и Unicode-пробелами.
+    ?.replace(Regex("[,،，、;؛:]+[\\s\\u00A0\\u200B\\uFEFF]*$"), "")
     ?.trim()
     ?.takeIf { it.isNotBlank() }
 
@@ -471,7 +472,7 @@ private fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(onClick = onSettingsClick) { Icon(Icons.Default.Settings, "Настройки") }
-                Text(locationLabel, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(cleanPlaceName(locationLabel) ?: "Моё местоположение", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 IconButton(onClick = onLocationClick) { Icon(Icons.Default.LocationOn, "Определить местоположение") }
             }
             LazyColumn(
