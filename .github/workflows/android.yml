@@ -52,11 +52,11 @@ jobs:
           path: ~/.android/debug.keystore
           key: weatherapp-debug-keystore-v1
 
-      - name: Locate the original signing key
+      - name: Locate the persistent new signing key
         shell: bash
         run: |
           set -euo pipefail
-          expected="7cc5516b88d00e76eea0d66cc24d16c2db4f55bdbee9dcfabbb80096655cefe2"
+          expected="07cfcdcf30c6406a53794427edf45eddb0ca2e967b1f5369dfb9e6cc68ff7fad"
           found=""
           while IFS= read -r -d '' candidate; do
             fingerprint="$(keytool -list -v -keystore "$candidate" -storepass android -alias androiddebugkey 2>/dev/null | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]' || true)"
@@ -69,13 +69,13 @@ jobs:
             fi
           done < <(find "$HOME" "$GITHUB_WORKSPACE" -type f -name debug.keystore -print0 2>/dev/null)
           if [ -z "$found" ]; then
-            echo "::error::The original signing key for the installed app was not found. Refusing to create an incompatible APK."
+            echo "::error::The persistent signing key was not found in the Actions cache. Refusing to create an APK with an unstable signature."
             exit 1
           fi
           echo "WEATHERAPP_DEBUG_KEYSTORE=$found" >> "$GITHUB_ENV"
-          echo "Original signing key selected: $found"
+          echo "Persistent signing key selected: $found"
 
-      - name: Build APK with the original signing key
+      - name: Build APK with the persistent signing key
         run: gradle :app:assembleDebug --no-daemon
 
       - name: Verify APK package, version and signing certificate
@@ -86,7 +86,7 @@ jobs:
           "$APKSIGNER" verify --print-certs "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 1
           fingerprint="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          expected="7cc5516b88d00e76eea0d66cc24d16c2db4f55bdbee9dcfabbb80096655cefe2"
+          expected="07cfcdcf30c6406a53794427edf45eddb0ca2e967b1f5369dfb9e6cc68ff7fad"
           if [ "$fingerprint" != "$expected" ]; then
             echo "::error::APK signing certificate does not match the currently installed app."
             exit 1
