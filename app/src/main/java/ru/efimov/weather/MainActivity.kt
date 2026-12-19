@@ -547,7 +547,7 @@ private fun GraphsScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun GraphCard(title: String, first: Color, second: Color?, subtitle: String, showLine: Boolean = true) {
+private fun GraphCard(title: String, first: Color, second: Color?, subtitle: String, showLine: Boolean = false) {
     SectionCard(title) {
         Text("Данные пока не загружены", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
         Canvas(Modifier.fillMaxWidth().height(100.dp)) {
