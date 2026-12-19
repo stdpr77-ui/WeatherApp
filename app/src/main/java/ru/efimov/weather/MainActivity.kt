@@ -106,6 +106,12 @@ private fun WeatherApp() {
     }
 
     suspend fun resolveCoordinates(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
+        fun cleanName(value: String?): String? = value
+            ?.trim()
+            ?.trimEnd(',', '،', ';', ':')
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
         // OpenStreetMap обычно знает район/микрорайон точнее системного Android Geocoder.
         try {
             val url = java.net.URL(
@@ -121,12 +127,6 @@ private fun WeatherApp() {
             connection.disconnect()
             val address = json.optJSONObject("address")
             if (address != null) {
-                fun cleanName(value: String?): String? = value
-                    ?.trim()
-                    ?.trimEnd(',', '،', ';', ':')
-                    ?.trim()
-                    ?.takeIf { it.isNotBlank() }
-
                 fun first(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
                     cleanName(address.optString(key).takeIf { it.isNotBlank() && it != "null" })
                 }
