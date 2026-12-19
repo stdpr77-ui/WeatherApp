@@ -1,6 +1,7 @@
 package ru.efimov.weather
 
 import android.os.Bundle
+import android.content.res.Configuration
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -59,7 +60,17 @@ private val PageLight = Color(0xFFF0F1F2)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        val startupPrefs = getSharedPreferences("weather_settings", Context.MODE_PRIVATE)
+        val savedMode = startupPrefs.getString("theme_mode", "system") ?: "system"
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val startDark = when (savedMode) {
+            "dark" -> true
+            "light" -> false
+            else -> systemDark
+        }
+        setTheme(if (startDark) R.style.AppTheme_Dark else R.style.AppTheme_Light)
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawableResource(if (startDark) R.color.splash_background_dark else R.color.splash_background_light)
         setContent { WeatherApp() }
     }
 }
