@@ -28,3 +28,6 @@ Android-приложение прогноза погоды на официаль
 Добавлен первый Compose-макет экранов «Главная» и «Графики».
 До подключения источника на экранах отображаются прочерки, а не вымышленные погодные данные.
 Добавлена адаптивная иконка приложения для экрана установки и лаунчера Android.
+
+
+Build configuration updated: persistent debug signing key, functional settings/theme selection, and device location permission flow. App version 0.3.0.
