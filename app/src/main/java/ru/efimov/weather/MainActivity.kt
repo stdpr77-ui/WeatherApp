@@ -121,8 +121,14 @@ private fun WeatherApp() {
             connection.disconnect()
             val address = json.optJSONObject("address")
             if (address != null) {
+                fun cleanName(value: String?): String? = value
+                    ?.trim()
+                    ?.trimEnd(',', '،', ';', ':')
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+
                 fun first(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
-                    address.optString(key).takeIf { it.isNotBlank() && it != "null" }
+                    cleanName(address.optString(key).takeIf { it.isNotBlank() && it != "null" })
                 }
                 val district = first("suburb", "neighbourhood", "city_district", "quarter", "borough")
                 val city = first("city", "town", "village", "municipality")
@@ -141,9 +147,9 @@ private fun WeatherApp() {
             Geocoder(context, Locale("ru")).getFromLocation(lat, lon, 5)
                 ?.asSequence()
                 ?.mapNotNull { address ->
-                    val district = address.subLocality?.takeIf { it.isNotBlank() }
-                    val city = address.locality?.takeIf { it.isNotBlank() }
-                        ?: address.adminArea?.takeIf { it.isNotBlank() }
+                    val district = cleanName(address.subLocality)
+                    val city = cleanName(address.locality)
+                        ?: cleanName(address.adminArea)
                     when {
                         district != null && city != null && !district.equals(city, true) -> "$district, $city"
                         district != null -> district
