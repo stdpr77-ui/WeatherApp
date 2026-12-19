@@ -58,19 +58,16 @@ private val SkyBlue = Color(0xFF62AFCF)
 private val Accent = Color(0xFF9B554B)
 private val PageLight = Color(0xFFF0F1F2)
 
-private fun cleanPlaceName(value: String?): String? = value
-    ?.trim()
-    // Удаляем завершающие разделители и невидимые Unicode-символы.
-    // Кавычки внутри названия сохраняем: например, "Березкино".
-    ?.trimEnd { ch ->
-        ch.isWhitespace() ||
-            Character.isSpaceChar(ch) ||
-            ch == ',' || ch == '，' || ch == '、' || ch == ';' || ch == '；' ||
-            ch == ':' || ch == '：' ||
-            Character.getType(ch).toInt() == Character.FORMAT.toInt() ||
-            Character.getType(ch).toInt() == Character.CONTROL.toInt()
-    }
-    ?.takeIf { it.isNotBlank() }
+private fun cleanPlaceName(value: String?): String? {
+    val cleaned = value?.trim()?.trimEnd { ch ->
+        // Оставляем закрывающие кавычки/скобки названия, но отбрасываем
+        // любые завершающие разделители и невидимые символы.
+        val closingMark = ch == '"' || ch == '\'' || ch == '»' || ch == '”' ||
+            ch == '’' || ch == ')' || ch == ']' || ch == '}'
+        !ch.isLetterOrDigit() && !closingMark
+    }?.takeIf { it.isNotBlank() }
+    return cleaned
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
