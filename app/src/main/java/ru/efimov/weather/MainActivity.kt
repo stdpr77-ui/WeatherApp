@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +72,7 @@ private fun WeatherApp() {
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
     var locationLabel by remember { mutableStateOf("Определяем местоположение…") }
     var settingsOpen by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
     var favoriteSearch by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<String>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
@@ -186,40 +189,41 @@ private fun WeatherApp() {
             locationLabel = "Моё местоположение"
             return
         }
-        locationLabel = "Определяем точное местоположение…"
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        locationLabel = "Определяем местоположение…"
+
+        fun knownLocation(): Location? = manager.getProviders(true).mapNotNull { provider ->
+            try { manager.getLastKnownLocation(provider) } catch (_: Exception) { null }
+        }.maxByOrNull { it.time }
+
+        suspend fun showLocation(location: Location) {
+            locationLabel = String.format(Locale.getDefault(), "%.4f, %.4f", location.latitude, location.longitude)
+            val name = withTimeoutOrNull(2500L) { resolveCoordinates(location.latitude, location.longitude) }
+            if (!name.isNullOrBlank()) locationLabel = name
+        }
+
         try {
-            val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            var current: Location? = null
-
-            // Сначала запрашиваем новое измерение, а не используем старые координаты.
-            if (fine && manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                current = requestFreshLocation(manager, LocationManager.GPS_PROVIDER, 9000L)
-            }
-            // Если GPS недоступен/не ответил, пробуем актуальную сетевую геолокацию.
-            if (current == null && manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                current = requestFreshLocation(manager, LocationManager.NETWORK_PROVIDER, 6000L)
-            }
-            // Последний резерв — сохранённая координата с явной проверкой её возраста.
-            if (current == null) {
-                current = manager.getProviders(true).mapNotNull { provider ->
-                    try { manager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
-                }.maxByOrNull { it.time }
-            }
-
-            if (current != null) {
-                val ageMinutes = ((System.currentTimeMillis() - current.time).coerceAtLeast(0L)) / 60000L
-                val name = resolveCoordinates(current.latitude, current.longitude)
-                locationLabel = name ?: String.format(Locale.getDefault(), "%.4f, %.4f", current.latitude, current.longitude)
-                if (ageMinutes > 15) {
-                    Toast.makeText(context, "Не удалось получить свежие координаты. Показано последнее сохранённое местоположение.", Toast.LENGTH_LONG).show()
-                }
-            } else {
+            knownLocation()?.let { showLocation(it) }
+            val networkEnabled = try { manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) } catch (_: Exception) { false }
+            val gpsEnabled = fine && try { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) } catch (_: Exception) { false }
+            val networkTask = if (networkEnabled) scope.async {
+                requestFreshLocation(manager, LocationManager.NETWORK_PROVIDER, 4500L)
+            } else null
+            val gpsTask = if (gpsEnabled) scope.async {
+                requestFreshLocation(manager, LocationManager.GPS_PROVIDER, 5500L)
+            } else null
+            val networkLocation = networkTask?.await()
+            val gpsLocation = gpsTask?.await()
+            val fresh = listOfNotNull(networkLocation, gpsLocation).maxByOrNull { it.time }
+            if (fresh != null) {
+                showLocation(fresh)
+            } else if (knownLocation() == null) {
                 locationLabel = "Моё местоположение"
-                Toast.makeText(context, "Не удалось получить координаты. Проверьте, включена ли геолокация.", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Не удалось получить координаты. Проверьте настройки геолокации.", Toast.LENGTH_LONG).show()
             }
         } catch (_: Exception) {
-            locationLabel = "Моё местоположение"
-            Toast.makeText(context, "Не удалось определить местоположение телефона.", Toast.LENGTH_LONG).show()
+            if (locationLabel == "Определяем местоположение…") locationLabel = "Моё местоположение"
+            Toast.makeText(context, "Не удалось обновить местоположение телефона.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -268,6 +272,13 @@ private fun WeatherApp() {
             when (selected) {
                 1 -> HomeScreen(
                     Modifier.padding(padding), locationLabel = locationLabel,
+                    isRefreshing = refreshing,
+                    onRefresh = {
+                        if (!refreshing) scope.launch {
+                            refreshing = true
+                            try { loadPhoneLocation() } finally { refreshing = false }
+                        }
+                    },
                     onSettingsClick = { settingsOpen = true },
                     onLocationClick = { selected = 2 }
                 )
@@ -417,14 +428,22 @@ private fun FavoritesScreen(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun HomeScreen(
     modifier: Modifier = Modifier,
     locationLabel: String,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onSettingsClick: () -> Unit,
     onLocationClick: () -> Unit
 ) {
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier.fillMaxSize()
+    ) {
     Column(
-        modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
     ) {
         Row(
@@ -479,6 +498,7 @@ private fun HomeScreen(
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
     }
 }
 
