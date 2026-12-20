@@ -29,7 +29,7 @@ object WeatherApi {
             setRequestProperty("Accept", "application/json")
         }
         try {
-            if (connection.responseCode != 200) error("HTTP \${connection.responseCode}")
+            if (connection.responseCode != 200) error("HTTP ${connection.responseCode}")
             val root = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
             val source = root.getJSONObject("fields")
             val fields = fieldNames.mapNotNull { name ->
