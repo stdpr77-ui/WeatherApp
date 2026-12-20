@@ -95,6 +95,11 @@ private fun WeatherApp() {
     var selected by remember { mutableIntStateOf(1) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
     var locationLabel by remember { mutableStateOf("Определяем местоположение…") }
+    var selectedLat by remember { mutableStateOf<Double?>(null) }
+    var selectedLon by remember { mutableStateOf<Double?>(null) }
+    var forecast by remember { mutableStateOf<WeatherForecast?>(null) }
+    var forecastLoading by remember { mutableStateOf(false) }
+    var forecastError by remember { mutableStateOf<String?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var favoriteSearch by remember { mutableStateOf("") }
@@ -160,6 +165,16 @@ private fun WeatherApp() {
         } catch (_: Exception) {
             null
         }
+    }
+
+    suspend fun geocodePlace(place: String): Location? = withContext(Dispatchers.IO) {
+        try {
+            if (!Geocoder.isPresent()) return@withContext null
+            @Suppress("DEPRECATION")
+            Geocoder(context, Locale.getDefault()).getFromLocationName(place, 1)?.firstOrNull()?.let { address ->
+                Location("geocoder").apply { latitude = address.latitude; longitude = address.longitude }
+            }
+        } catch (_: Exception) { null }
     }
 
     suspend fun findPlaces(query: String): List<String> = withContext(Dispatchers.IO) {
@@ -239,6 +254,8 @@ private fun WeatherApp() {
                 }
                 val cleanedName = cleanPlaceName(name)
                 locationLabel = cleanedName ?: "Моё местоположение"
+                selectedLat = bestLocation.latitude
+                selectedLon = bestLocation.longitude
             } else {
                 locationLabel = "Моё местоположение"
                 Toast.makeText(context, "Не удалось получить координаты. Проверьте настройки геолокации.", Toast.LENGTH_LONG).show()
@@ -263,6 +280,22 @@ private fun WeatherApp() {
     }
 
     LaunchedEffect(Unit) { requestPhoneLocation() }
+
+    LaunchedEffect(selectedLat, selectedLon) {
+        val lat = selectedLat
+        val lon = selectedLon
+        if (lat != null && lon != null) {
+            forecastLoading = true
+            forecastError = null
+            try {
+                forecast = withContext(Dispatchers.IO) { WeatherApi.fetch(lat, lon) }
+            } catch (e: Exception) {
+                forecastError = e.message ?: "Не удалось загрузить прогноз"
+            } finally {
+                forecastLoading = false
+            }
+        }
+    }
 
     LaunchedEffect(favoriteSearch) {
         val query = favoriteSearch.trim()
@@ -303,6 +336,9 @@ private fun WeatherApp() {
                     },
                     onSettingsClick = { settingsOpen = true },
                     onLocationClick = { selected = 2 },
+                    forecast = forecast,
+                    forecastLoading = forecastLoading,
+                    forecastError = forecastError
                 )
                 0 -> GraphsScreen(Modifier.padding(padding))
                 else -> FavoritesScreen(
@@ -317,7 +353,19 @@ private fun WeatherApp() {
                         favoriteSearch = ""
                         searchResults = emptyList()
                     },
-                    onSelect = { place -> locationLabel = place; selected = 1 },
+                    onSelect = { place ->
+                        locationLabel = place
+                        selected = 1
+                        scope.launch {
+                            val coords = geocodePlace(place)
+                            if (coords != null) {
+                                selectedLat = coords.latitude
+                                selectedLon = coords.longitude
+                            } else {
+                                Toast.makeText(context, "Не удалось определить координаты этого места", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
                     onRename = { old, new -> saveFavorites(favorites.map { if (it == old) new else it }) },
                     onDelete = { place -> saveFavorites(favorites - place) },
                     onUseGps = { requestPhoneLocation(); selected = 1 }
@@ -458,6 +506,9 @@ private fun HomeScreen(
     onRefresh: () -> Unit,
     onSettingsClick: () -> Unit,
     onLocationClick: () -> Unit,
+    forecast: WeatherForecast?,
+    forecastLoading: Boolean,
+    forecastError: String?
 ) {
     val homeScrollState = rememberScrollState()
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -516,42 +567,50 @@ private fun HomeScreen(
                     .padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                CurrentWeatherCard()
-                Text("Демонстрационный макет · данные прогноза ещё не подключены",
-                    Modifier.padding(horizontal = 5.dp),
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = .65f),
-                    fontSize = 11.sp)
+                CurrentWeatherCard(forecast, forecastLoading, forecastError)
                 SectionCard(title = "Ближайшие осадки") {
+                    val rain = forecast?.at("precipitation_3h_mm")
+                    val kind = forecast?.at("precipitation_type")?.typeName
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("☁", fontSize = 30.sp)
+                        Text(if ((rain?.value ?: 0.0) > 0.0) "🌧" else "☁", fontSize = 30.sp)
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text("Прогноз осадков появится после подключения ICON-RU", fontWeight = FontWeight.Medium)
-                            Text("Подробный прогноз", color = SkyBlue, fontSize = 13.sp)
+                            Text(if (rain != null) "%.1f".format(rain.value) + " мм за 3 часа" else "Нет данных об осадках",
+                                fontWeight = FontWeight.Medium)
+                            Text(kind ?: "Тип осадков не указан", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f), fontSize = 12.sp)
                         }
                     }
                 }
-                SectionCard(title = "Почасовой прогноз") {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                        listOf("Сейчас", "03", "06", "09", "12", "15", "18", "21").forEachIndexed { i, hour ->
+                SectionCard(title = "Прогноз на ближайшие часы · шаг 3 часа") {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        val points = forecast?.fields?.get("temperature_2m").orEmpty()
+                        points.forEachIndexed { i, point ->
+                            val rain = forecast?.at("precipitation_3h_mm", i)?.value ?: 0.0
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(if (i == 0) hour else "$hour:00", fontSize = 12.sp)
-                                Text(listOf("☁", "☁", "🌧", "☁", "☀", "☀", "☁", "☁")[i], fontSize = 23.sp)
-                                Text("—°", fontWeight = FontWeight.SemiBold)
+                                Text(formatForecastTime(point.validTime), fontSize = 12.sp)
+                                Text(if (rain > 0.1) "🌧" else "☁", fontSize = 23.sp)
+                                Text(point.value.toInt().toString() + "°", fontWeight = FontWeight.SemiBold)
+                                Text("%.1f".format(rain) + " мм", fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
                             }
                         }
+                        if (points.isEmpty()) Text(if (forecastLoading) "Загружаем прогноз…" else "Нет данных")
                     }
                 }
-                SectionCard(title = "Прогноз на 7 дней") {
-                    listOf("Сегодня", "Сб, 20 дек.", "Вс, 21 дек.", "Пн, 22 дек.", "Вт, 23 дек.", "Ср, 24 дек.", "Чт, 25 дек.").forEachIndexed { i, day ->
+                SectionCard(title = "Прогноз по дням · доступный период") {
+                    val points = forecast?.fields?.get("temperature_2m").orEmpty()
+                    val days = points.indices.groupBy { points[it].validTime.take(10) }
+                    days.entries.forEachIndexed { dayIndex, entry ->
+                        val values = entry.value.map { points[it].value }
                         Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(day, Modifier.weight(1f), fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal)
-                            Text(listOf("☁", "🌧", "☁", "☀", "☁", "🌧", "☁")[i], fontSize = 20.sp)
-                            Spacer(Modifier.width(18.dp))
-                            Text("—° / —°", fontWeight = FontWeight.SemiBold)
+                            Text(if (dayIndex == 0) "Ближайший период" else formatForecastDate(points[entry.value.first()].validTime),
+                                Modifier.weight(1f), fontWeight = if (dayIndex == 0) FontWeight.Bold else FontWeight.Normal)
+                            Text(values.maxOrNull()?.toInt().toString() + "° / " + values.minOrNull()?.toInt().toString() + "°",
+                                fontWeight = FontWeight.SemiBold)
                         }
-                        if (i != 6) HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+                        if (dayIndex != days.size - 1) HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
                     }
+                    if (days.isEmpty()) Text(if (forecastLoading) "Загружаем прогноз…" else "Нет данных")
                 }
                 Spacer(Modifier.height(2.dp))
             }
@@ -566,25 +625,44 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun CurrentWeatherCard() {
+private fun CurrentWeatherCard(forecast: WeatherForecast?, loading: Boolean, error: String?) {
+    val temp = forecast?.at("temperature_2m")
+    val wind = forecast?.at("wind_speed_10m")
+    val direction = forecast?.at("wind_direction_10m")
+    val pressure = forecast?.at("pressure_msl")
+    val cloud = forecast?.at("cloud_cover")
+    val dew = forecast?.at("dewpoint_2m")
     SectionCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Metric("Влажность", "— %")
-                Metric("Ветер", "— м/с")
-                Metric("Направление", "—")
-                Metric("Давление", "— мм")
+                Metric("Облачность", cloud?.let { it.value.toInt().toString() + " %" } ?: "—")
+                Metric("Точка росы", dew?.let { it.value.toInt().toString() + " °C" } ?: "—")
+                Metric("Ветер", wind?.let { "%.1f".format(it.value) + " м/с" } ?: "—")
+                Metric("Направление", direction?.let { it.value.toInt().toString() + "°" } ?: "—")
+                Metric("Давление", pressure?.let { it.value.toInt().toString() + " гПа" } ?: "—")
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("—°", fontSize = 54.sp, fontWeight = FontWeight.Light)
+                Text(temp?.let { it.value.toInt().toString() + "°" } ?: "—°", fontSize = 54.sp, fontWeight = FontWeight.Light)
                 Icon(Icons.Default.Cloud, null, tint = SkyBlue, modifier = Modifier.size(42.dp))
-                Text("Нет данных", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(when {
+                    loading -> "Загрузка…"
+                    error != null -> "Ошибка прогноза"
+                    temp != null -> "Прогноз ICON-RU"
+                    else -> "Нет данных"
+                }, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
-        Text("Последнее обновление: ещё не выполнялось", Modifier.padding(top = 9.dp),
-            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+        Text(
+            when {
+                error != null -> "Не удалось загрузить: " + error
+                forecast != null -> "Данные сервера · " + formatForecastTime(temp?.validTime ?: forecast.generatedAt)
+                else -> "Ожидание координат и загрузка прогноза"
+            },
+            Modifier.padding(top = 9.dp), fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f)
+        )
     }
 }
 
