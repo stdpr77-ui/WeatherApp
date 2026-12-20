@@ -344,6 +344,11 @@ private fun WeatherApp() {
         else permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
+    DisposableEffect(context) {
+        NetworkDiagnostics.start(context)
+        onDispose { NetworkDiagnostics.stop() }
+    }
+
     LaunchedEffect(Unit) { requestPhoneLocation() }
 
     LaunchedEffect(selectedCoordinates) {
@@ -358,6 +363,7 @@ private fun WeatherApp() {
             }
 
             WeatherDiagnostics.add("Запуск загрузки прогноза для стабильных координат: широта=$lat, долгота=$lon")
+            NetworkDiagnostics.logCurrent(context, "непосредственно перед запросом прогноза")
             Log.i("WeatherForecast", "Запуск загрузки прогноза через Cronet: lat=$lat lon=$lon")
             forecastLoading = true
             forecastError = null
@@ -495,7 +501,47 @@ private fun WeatherApp() {
                 )
             }
         }
-        if (diagnosticsOpen) DiagnosticsDialog(onDismiss = { diagnosticsOpen = false })
+        if (diagnosticsOpen) DiagnosticsDialog(
+            onDismiss = { diagnosticsOpen = false },
+            onCaptureRetry = {
+                val coordinates = selectedCoordinates
+                if (coordinates == null) {
+                    WeatherDiagnostics.add("ЗАХВАТ NETLOG НЕ ЗАПУЩЕН: координаты для запроса отсутствуют.")
+                } else {
+                    diagnosticsOpen = false
+                    val netLog = CronetNetLog.start(context)
+                    if (netLog != null) {
+                        scope.launch {
+                            forecastLoading = true
+                            forecastError = null
+                            NetworkDiagnostics.logCurrent(context, "перед диагностическим запросом")
+                            WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС: запускается один запрос прогноза с активным Chromium NetLog.")
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    WeatherApi.fetch(context, coordinates.first, coordinates.second)
+                                }
+                                forecast = result
+                                WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС: прогноз успешно получен.")
+                            } catch (e: Exception) {
+                                forecastError = e.message ?: e.javaClass.simpleName
+                                WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС: ошибка ${e.javaClass.simpleName}: ${e.message}")
+                            } finally {
+                                val saved = CronetNetLog.stop()
+                                WeatherDiagnostics.add(
+                                    if (saved != null && saved.exists()) "CHROMIUM NETLOG ГОТОВ: ${saved.length()} байт. Его можно сохранить кнопкой в журнале."
+                                    else "CHROMIUM NETLOG: файл не сформирован."
+                                )
+                                forecastLoading = false
+                                diagnosticsOpen = true
+                            }
+                        }
+                    } else {
+                        WeatherDiagnostics.add("CHROMIUM NETLOG: не удалось начать запись; запрос не запускался.")
+                        diagnosticsOpen = true
+                    }
+                }
+            }
+        )
         if (settingsOpen) AlertDialog(
             onDismissRequest = { settingsOpen = false }, title = { Text("Настройки") },
             text = {
