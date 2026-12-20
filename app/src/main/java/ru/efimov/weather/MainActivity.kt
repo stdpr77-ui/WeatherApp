@@ -12,7 +12,7 @@ import android.os.Looper
 import android.location.Geocoder
 import android.widget.Toast
 import android.util.Log
-import java.util.Locale
+import java.util.Locale\nimport java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,6 +127,25 @@ private fun WeatherApp() {
     fun saveFavorites(items: List<String>) {
         favorites = items.distinct()
         prefs.edit().putStringSet("favorite_places", favorites.toSet()).apply()
+    }
+
+    // GPS может выдавать новые координаты каждые несколько секунд с колебаниями в несколько метров.
+    // Не считаем такие колебания сменой места и не перезапускаем из-за них сетевой запрос.
+    fun updatePhoneCoordinates(lat: Double, lon: Double, source: String) {
+        val previous = selectedCoordinates
+        if (previous != null) {
+            val distance = FloatArray(1)
+            Location.distanceBetween(previous.first, previous.second, lat, lon, distance)
+            if (distance[0] < 100f) {
+                WeatherDiagnostics.add(
+                    "Геолокация: координаты от $source отличаются всего на ${distance[0].toInt()} м; " +
+                        "порог обновления 100 м не достигнут. Текущий запрос не перезапускается."
+                )
+                return
+            }
+        }
+        WeatherDiagnostics.add("Геолокация: координаты от $source приняты; широта=$lat, долгота=$lon.")
+        selectedCoordinates = lat to lon
     }
 
     suspend fun resolveCoordinates(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
@@ -256,7 +275,7 @@ private fun WeatherApp() {
         // Не ждём reverse-geocoding: если Android уже знает координаты, прогноз запрашивается сразу.
         if (cached != null) {
             Log.i("WeatherLocation", "Используем сохранённые координаты сразу; provider=${cached.provider}, ageMs=${System.currentTimeMillis() - cached.time}")
-            selectedCoordinates = cached.latitude to cached.longitude
+            updatePhoneCoordinates(cached.latitude, cached.longitude, "кэш Android")
             forecastError = null
         } else {
             Log.i("WeatherLocation", "Сохранённых координат нет; запрашиваем актуальные")
@@ -281,7 +300,7 @@ private fun WeatherApp() {
             if (bestLocation != null) {
                 Log.i("WeatherLocation", "Выбраны координаты: provider=${bestLocation.provider}, ageMs=${System.currentTimeMillis() - bestLocation.time}")
                 // Сначала запускаем прогноз; определение названия места не должно задерживать API.
-                selectedCoordinates = bestLocation.latitude to bestLocation.longitude
+                updatePhoneCoordinates(bestLocation.latitude, bestLocation.longitude, "актуальный ${bestLocation.provider}")
                 forecastError = null
                 val name = withTimeoutOrNull(8000L) {
                     resolveCoordinates(bestLocation.latitude, bestLocation.longitude)
@@ -330,21 +349,51 @@ private fun WeatherApp() {
         val coordinates = selectedCoordinates
         if (coordinates != null) {
             val (lat, lon) = coordinates
-            WeatherDiagnostics.add("Запуск загрузки прогноза для координат: широта=" + lat + ", долгота=" + lon)
+            // Ждём, пока Android закончит серию близких GPS-уточнений.
+            delay(1_200L)
+            if (selectedCoordinates != coordinates) {
+                WeatherDiagnostics.add("Загрузка отложена: за время стабилизации GPS координаты снова изменились.")
+                return@LaunchedEffect
+            }
+
+            WeatherDiagnostics.add("Запуск загрузки прогноза для стабильных координат: широта=$lat, долгота=$lon")
             Log.i("WeatherForecast", "Запуск загрузки прогноза через Cronet: lat=$lat lon=$lon")
             forecastLoading = true
             forecastError = null
             try {
-                val loaded = withContext(Dispatchers.IO) { WeatherApi.fetch(context, lat, lon) }
-                forecast = loaded
-                Log.i("WeatherForecast", "Прогноз загружен через Cronet: fields=${loaded.fields.size}")
+                var loaded: WeatherForecast? = null
+                var lastError: Exception? = null
+                for (attempt in 1..3) {
+                    try {
+                        WeatherDiagnostics.add("Попытка загрузки прогноза: $attempt из 3.")
+                        loaded = withContext(Dispatchers.IO) { WeatherApi.fetch(context, lat, lon) }
+                        lastError = null
+                        break
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
+                        val networkChanged = (e.message + " " + e.cause?.message).contains("ERR_NETWORK_CHANGED", ignoreCase = true)
+                        if (!networkChanged || attempt == 3) break
+                        val waitMs = 1_500L * attempt
+                        WeatherDiagnostics.add("Сеть изменилась во время запроса (ERR_NETWORK_CHANGED). Повтор через ${waitMs} мс; попытка $attempt из 3.")
+                        delay(waitMs)
+                    }
+                }
+                if (loaded != null) {
+                    forecast = loaded
+                    WeatherDiagnostics.add("ИТОГ: прогноз успешно загружен после ${3 - (0)} возможных попыток.")
+                    Log.i("WeatherForecast", "Прогноз загружен через Cronet: fields=${loaded.fields.size}")
+                } else {
+                    val e = lastError ?: IOException("Не удалось загрузить прогноз")
+                    forecastError = e.message ?: "Не удалось загрузить прогноз"
+                    WeatherDiagnostics.add("ИТОГ: прогноз не загружен после 3 попыток. " + e.javaClass.simpleName + ": " + (e.message ?: "причина не указана"))
+                    Log.e("WeatherForecast", "Ошибка Cronet-запроса: ${e.javaClass.name}: ${e.message}", e)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                Log.i("WeatherForecast", "Предыдущий запрос прогноза отменён из-за смены координат")
+                WeatherDiagnostics.add("Запрос отменён приложением: координаты действительно изменились или экран/задача был закрыт.")
+                Log.i("WeatherForecast", "Предыдущий запрос прогноза отменён")
                 throw e
-            } catch (e: Exception) {
-                forecastError = e.message ?: "Не удалось загрузить прогноз"
-                WeatherDiagnostics.add("ИТОГ: прогноз не загружен. " + e.javaClass.simpleName + ": " + (e.message ?: "причина не указана"))
-                Log.e("WeatherForecast", "Ошибка Cronet-запроса: ${e.javaClass.name}: ${e.message}", e)
             } finally {
                 forecastLoading = false
             }
