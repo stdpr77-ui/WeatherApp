@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import javax.net.ssl.SSLContext
 
 data class WeatherPoint(val validTime: String, val value: Double, val units: String, val typeName: String? = null)
 data class WeatherForecast(val generatedAt: String, val cycle: String, val fields: Map<String, List<WeatherPoint>>) {
@@ -30,10 +31,17 @@ object WeatherApi {
         Log.i(TAG, "Request started: $url")
 
         val connection = try {
-            (url.openConnection() as HttpURLConnection).apply {
+            // Work around TLS 1.3 handshake stalls seen on some Android/network paths.
+            // Keep the platform default trust managers and hostname verification.
+            val tls12SocketFactory = SSLContext.getInstance("TLSv1.2").apply {
+                init(null, null, null)
+            }.socketFactory
+
+            (url.openConnection() as javax.net.ssl.HttpsURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 15000
                 readTimeout = 20000
+                sslSocketFactory = tls12SocketFactory
                 setRequestProperty("Accept", "application/json")
             }
         } catch (e: Exception) {
@@ -43,7 +51,7 @@ object WeatherApi {
 
         try {
             stage = "connect"
-            Log.i(TAG, "Connecting (TCP/TLS): timeout=15000 ms")
+            Log.i(TAG, "Connecting (TLS 1.2 only): timeout=15000 ms")
             connection.connect()
             Log.i(TAG, "Connect completed after ${elapsedMs(startedAt)} ms")
 
