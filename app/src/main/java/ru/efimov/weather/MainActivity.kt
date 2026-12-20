@@ -363,7 +363,9 @@ private fun WeatherApp() {
             try {
                 var loaded: WeatherForecast? = null
                 var lastError: Exception? = null
+                var attemptsUsed = 0
                 for (attempt in 1..3) {
+                    attemptsUsed = attempt
                     try {
                         WeatherDiagnostics.add("Попытка загрузки прогноза: $attempt из 3.")
                         loaded = withContext(Dispatchers.IO) { WeatherApi.fetch(context, lat, lon) }
@@ -380,10 +382,11 @@ private fun WeatherApp() {
                         delay(waitMs)
                     }
                 }
-                if (loaded != null) {
-                    forecast = loaded
-                    WeatherDiagnostics.add("ИТОГ: прогноз успешно загружен после ${3 - (0)} возможных попыток.")
-                    Log.i("WeatherForecast", "Прогноз загружен через Cronet: fields=${loaded.fields.size}")
+                val successfulForecast = loaded
+                if (successfulForecast != null) {
+                    forecast = successfulForecast
+                    WeatherDiagnostics.add("ИТОГ: прогноз успешно загружен. Число попыток: $attemptsUsed.")
+                    Log.i("WeatherForecast", "Прогноз загружен через Cronet: fields=${successfulForecast.fields.size}")
                 } else {
                     val e = lastError ?: IOException("Не удалось загрузить прогноз")
                     forecastError = e.message ?: "Не удалось загрузить прогноз"
