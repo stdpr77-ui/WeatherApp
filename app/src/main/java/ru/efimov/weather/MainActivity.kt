@@ -567,15 +567,33 @@ private fun WeatherApp() {
 
 
 @Composable
-private fun DiagnosticsDialog(onDismiss: () -> Unit) {
+private fun DiagnosticsDialog(onDismiss: () -> Unit, onCaptureRetry: () -> Unit) {
     val scroll = rememberScrollState()
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
+    val netLogFile = CronetNetLog.file(context)
+    val saveNetLogLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                if (!netLogFile.exists()) throw IOException("Файл NetLog ещё не создан")
+                val output = context.contentResolver.openOutputStream(uri)
+                    ?: throw IOException("Не удалось открыть выбранный файл")
+                output.use { destination ->
+                    netLogFile.inputStream().use { source -> source.copyTo(destination) }
+                }
+                Toast.makeText(context, "NetLog сохранён", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Не удалось сохранить NetLog: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.90f), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Text("Диагностика соединения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("Хронология геолокации, DNS, TCP, TLS, HTTP и разбора ответа. Новые события появляются автоматически.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
+                Text("Хронология геолокации, состояния сети Android, DNS, TCP, TLS, HTTP и разбора ответа. Новые события появляются автоматически.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
                 Text("Cronet показывает этап TLS и итоговые метрики, но не раскрывает содержимое отдельных TLS-пакетов. Поэтому журнал не утверждает, что ClientHello или TLS-данные отправлены, если библиотека этого не подтверждает.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(bottom = 10.dp))
                 HorizontalDivider()
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 8.dp)) {
@@ -583,6 +601,17 @@ private fun DiagnosticsDialog(onDismiss: () -> Unit) {
                     else WeatherDiagnostics.entries.forEach { line -> Text(line, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(vertical = 2.dp)) }
                 }
                 HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onCaptureRetry) { Text("Захватить запрос с NetLog") }
+                    TextButton(
+                        enabled = netLogFile.exists() && netLogFile.length() > 0,
+                        onClick = { saveNetLogLauncher.launch("weather-cronet-netlog.json") }
+                    ) { Text("Сохранить NetLog") }
+                }
+                if (netLogFile.exists() && netLogFile.length() > 0) {
+                    Text("Файл Chromium NetLog готов: ${netLogFile.length()} байт.", fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f))
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = {
                         val logText = WeatherDiagnostics.snapshot()
