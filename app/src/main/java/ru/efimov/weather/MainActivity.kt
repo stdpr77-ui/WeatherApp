@@ -96,8 +96,7 @@ private fun WeatherApp() {
     var selected by remember { mutableIntStateOf(1) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
     var locationLabel by remember { mutableStateOf("Определяем местоположение…") }
-    var selectedLat by remember { mutableStateOf<Double?>(null) }
-    var selectedLon by remember { mutableStateOf<Double?>(null) }
+    var selectedCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var forecast by remember { mutableStateOf<WeatherForecast?>(null) }
     var forecastLoading by remember { mutableStateOf(false) }
     var forecastError by remember { mutableStateOf<String?>(null) }
@@ -250,8 +249,7 @@ private fun WeatherApp() {
         // Не ждём reverse-geocoding: если Android уже знает координаты, прогноз запрашивается сразу.
         if (cached != null) {
             Log.i("WeatherLocation", "Используем сохранённые координаты сразу; provider=${cached.provider}, ageMs=${System.currentTimeMillis() - cached.time}")
-            selectedLat = cached.latitude
-            selectedLon = cached.longitude
+            selectedCoordinates = cached.latitude to cached.longitude
             forecastError = null
         } else {
             Log.i("WeatherLocation", "Сохранённых координат нет; запрашиваем актуальные")
@@ -276,8 +274,7 @@ private fun WeatherApp() {
             if (bestLocation != null) {
                 Log.i("WeatherLocation", "Выбраны координаты: provider=${bestLocation.provider}, ageMs=${System.currentTimeMillis() - bestLocation.time}")
                 // Сначала запускаем прогноз; определение названия места не должно задерживать API.
-                selectedLat = bestLocation.latitude
-                selectedLon = bestLocation.longitude
+                selectedCoordinates = bestLocation.latitude to bestLocation.longitude
                 forecastError = null
                 val name = withTimeoutOrNull(8000L) {
                     resolveCoordinates(bestLocation.latitude, bestLocation.longitude)
@@ -294,7 +291,7 @@ private fun WeatherApp() {
         } catch (e: Exception) {
             Log.e("WeatherLocation", "Ошибка при определении местоположения", e)
             if (locationLabel == "Определяем местоположение…") locationLabel = "Моё местоположение"
-            if (selectedLat == null || selectedLon == null) {
+            if (selectedCoordinates == null) {
                 forecastError = "Ошибка геолокации: ${e.message ?: e.javaClass.simpleName}. Выберите город во вкладке «Избранное»."
             }
             Toast.makeText(context, "Не удалось обновить местоположение телефона.", Toast.LENGTH_LONG).show()
@@ -322,25 +319,28 @@ private fun WeatherApp() {
 
     LaunchedEffect(Unit) { requestPhoneLocation() }
 
-    LaunchedEffect(selectedLat, selectedLon) {
-        val lat = selectedLat
-        val lon = selectedLon
-        if (lat != null && lon != null) {
-            Log.i("WeatherForecast", "Запуск загрузки прогноза: lat=$lat lon=$lon")
+    LaunchedEffect(selectedCoordinates) {
+        val coordinates = selectedCoordinates
+        if (coordinates != null) {
+            val (lat, lon) = coordinates
+            Log.i("WeatherForecast", "Запуск загрузки прогноза через Cronet: lat=$lat lon=$lon")
             forecastLoading = true
             forecastError = null
             try {
-                val loaded = withContext(Dispatchers.IO) { WeatherApi.fetch(lat, lon) }
+                val loaded = withContext(Dispatchers.IO) { WeatherApi.fetch(context, lat, lon) }
                 forecast = loaded
-                Log.i("WeatherForecast", "Прогноз загружен: fields=${loaded.fields.size}")
+                Log.i("WeatherForecast", "Прогноз загружен через Cronet: fields=${loaded.fields.size}")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                Log.i("WeatherForecast", "Предыдущий запрос прогноза отменён из-за смены координат")
+                throw e
             } catch (e: Exception) {
                 forecastError = e.message ?: "Не удалось загрузить прогноз"
-                Log.e("WeatherForecast", "Ошибка загрузки прогноза: ${e.javaClass.name}: ${e.message}", e)
+                Log.e("WeatherForecast", "Ошибка Cronet-запроса: ${e.javaClass.name}: ${e.message}", e)
             } finally {
                 forecastLoading = false
             }
         } else {
-            Log.w("WeatherForecast", "Загрузка не запущена: координаты отсутствуют (lat=$lat lon=$lon)")
+            Log.w("WeatherForecast", "Загрузка не запущена: координаты отсутствуют")
         }
     }
 
@@ -407,8 +407,7 @@ private fun WeatherApp() {
                             val coords = geocodePlace(place)
                             if (coords != null) {
                                 Log.i("WeatherLocation", "Выбрано сохранённое место «$place»: lat=${coords.latitude} lon=${coords.longitude}")
-                                selectedLat = coords.latitude
-                                selectedLon = coords.longitude
+                                selectedCoordinates = coords.latitude to coords.longitude
                                 forecastError = null
                             } else {
                                 Log.e("WeatherLocation", "Не удалось геокодировать выбранное место «$place»")
