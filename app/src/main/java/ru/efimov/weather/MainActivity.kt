@@ -304,8 +304,14 @@ private fun WeatherApp() {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        if (result.values.any { it }) scope.launch { loadPhoneLocation() }
-        else Toast.makeText(context, "Разрешите доступ к местоположению для определения города.", Toast.LENGTH_LONG).show()
+        if (result.values.any { it }) {
+            Log.i("WeatherLocation", "Пользователь выдал разрешение на геолокацию")
+            scope.launch { loadPhoneLocation() }
+        } else {
+            Log.w("WeatherLocation", "Пользователь не выдал разрешение на геолокацию")
+            forecastError = "Нет доступа к геолокации. Откройте «Избранное» и выберите город вручную."
+            Toast.makeText(context, "Разрешите доступ к местоположению или выберите город вручную.", Toast.LENGTH_LONG).show()
+        }
     }
     fun requestPhoneLocation() {
         val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
