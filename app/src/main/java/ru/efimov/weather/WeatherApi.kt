@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import org.chromium.net.CronetEngine
 import org.chromium.net.CronetException
+import org.chromium.net.RequestFinishedInfo
 import org.chromium.net.UrlRequest
 import org.chromium.net.UrlResponseInfo
 import org.json.JSONObject
@@ -45,7 +46,27 @@ object WeatherApi {
                 .enableQuic(false)
                 .enableBrotli(true)
                 .build()
-                .also { cronetEngine = it }
+                .also { engine ->
+                    engine.addRequestFinishedListener(object : RequestFinishedInfo.Listener(callbackExecutor) {
+                        override fun onRequestFinished(info: RequestFinishedInfo) {
+                            if (!info.url.contains("/forecast")) return
+                            val m = info.metrics
+                            WeatherDiagnostics.add("СЕТЕВОЙ ОТЧЁТ Cronet: запрос завершён; повторное использование соединения=" + m.socketReused)
+                            fun elapsed(label: String, start: java.util.Date?, end: java.util.Date?) {
+                                if (start != null && end != null) WeatherDiagnostics.add(label + ": " + (end.time - start.time) + " мс")
+                                else if (start != null) WeatherDiagnostics.add(label + ": начат, завершение не зафиксировано")
+                            }
+                            elapsed("DNS — поиск адреса сервера", m.dnsStart, m.dnsEnd)
+                            elapsed("TCP — установка соединения", m.connectStart, m.connectEnd)
+                            elapsed("TLS — рукопожатие и проверка сертификата", m.sslStart, m.sslEnd)
+                            elapsed("Отправка HTTP-запроса", m.sendingStart, m.sendingEnd)
+                            elapsed("Ожидание первого ответа сервера", m.requestStart, m.responseStart)
+                            elapsed("Получение ответа", m.responseStart, m.requestEnd)
+                            WeatherDiagnostics.add("Байты HTTP-обмена по данным Cronet: отправлено=" + m.sentByteCount + ", получено=" + m.receivedByteCount + "; протокол=" + (m.negotiatedProtocol ?: "не определён"))
+                        }
+                    })
+                    cronetEngine = engine
+                }
         }
     }
 
@@ -59,6 +80,9 @@ object WeatherApi {
         val url = "https://api.bnz-gkh.ru/forecast?lat=$lat&lon=$lon"
         val startedAt = System.nanoTime()
         Log.i(TAG, "Starting bundled Chromium Cronet request: $url")
+        WeatherDiagnostics.add("Начат запрос прогноза. Адрес: " + url)
+        WeatherDiagnostics.add("Создаётся GET-запрос; заголовки: Accept=application/json, Cache-Control=no-cache")
+        WeatherDiagnostics.add("Сетевой стек: Cronet (Chromium/BoringSSL); QUIC выключен, HTTP/2 включён; штатная проверка TLS-сертификата.")
 
         val body = withTimeout(REQUEST_TIMEOUT_MS) {
             suspendCancellableCoroutine { continuation ->
@@ -72,12 +96,16 @@ object WeatherApi {
                         newLocationUrl: String?
                     ) {
                         Log.i(TAG, "Cronet redirect: $newLocationUrl")
+                        WeatherDiagnostics.add("Перенаправление сервера: " + newLocationUrl)
                         request?.followRedirect()
                     }
 
                     override fun onResponseStarted(request: UrlRequest?, info: UrlResponseInfo?) {
                         statusCode = info?.httpStatusCode ?: -1
                         Log.i(TAG, "Cronet response headers received: HTTP $statusCode")
+                        WeatherDiagnostics.add("Получены HTTP-заголовки. Код ответа: " + statusCode)
+                        WeatherDiagnostics.add("Адрес ответа: " + (info?.url ?: "неизвестен") + "; протокол: " + (info?.negotiatedProtocol ?: "не определён"))
+                        WeatherDiagnostics.add("Начато чтение тела ответа.")
                         request?.read(ByteBuffer.allocateDirect(READ_BUFFER_SIZE))
                     }
 
@@ -100,6 +128,7 @@ object WeatherApi {
                             val chunk = ByteArray(buffer.remaining())
                             buffer.get(chunk)
                             responseBytes.write(chunk)
+                            WeatherDiagnostics.add("Получена часть ответа: " + chunk.size + " байт; всего: " + responseBytes.size() + " байт.")
                         }
                         buffer.clear()
                         request?.read(buffer)
@@ -112,6 +141,7 @@ object WeatherApi {
                             continuation.resumeWithException(IOException("HTTP $statusCode: $responseText"))
                         } else {
                             Log.i(TAG, "Cronet response completed: HTTP $statusCode, bytes=${responseBytes.size()}")
+                            WeatherDiagnostics.add("Передача ответа завершена. HTTP " + statusCode + ", получено " + responseBytes.size() + " байт.")
                             continuation.resume(responseText)
                         }
                     }
@@ -122,6 +152,8 @@ object WeatherApi {
                         error: CronetException?
                     ) {
                         Log.e(TAG, "Cronet network request failed", error)
+                        WeatherDiagnostics.add("ОШИБКА СЕТИ Cronet: " + (error?.javaClass?.simpleName ?: "неизвестная ошибка") + ": " + (error?.message ?: "причина не указана"))
+                        error?.cause?.let { WeatherDiagnostics.add("Внутренняя причина: " + it.javaClass.simpleName + ": " + it.message) }
                         if (continuation.isActive) {
                             continuation.resumeWithException(
                                 IOException("Cronet request failed: ${error?.message ?: error?.javaClass?.simpleName}", error)
@@ -131,6 +163,7 @@ object WeatherApi {
 
                     override fun onCanceled(request: UrlRequest?, info: UrlResponseInfo?) {
                         Log.i(TAG, "Cronet request canceled")
+                        WeatherDiagnostics.add("Запрос отменён Cronet или приложением.")
                         if (continuation.isActive) {
                             continuation.resumeWithException(IOException("Cronet request canceled"))
                         }
@@ -151,12 +184,18 @@ object WeatherApi {
                 continuation.invokeOnCancellation {
                     request.cancel()
                 }
+                WeatherDiagnostics.add("Запрос передан Cronet. Начинается обработка DNS, TCP и TLS.")
                 request.start()
+                WeatherDiagnostics.add("Вызван start(): Cronet начал обработку запроса.")
             }
         }
 
         Log.i(TAG, "Cronet body received: ${body.length} chars after ${elapsedMs(startedAt)} ms")
-        val root = JSONObject(body)
+        WeatherDiagnostics.add("Тело ответа получено: " + body.length + " символов за " + elapsedMs(startedAt) + " мс. Начинается разбор JSON.")
+        val root = try { JSONObject(body) } catch (e: Exception) {
+            WeatherDiagnostics.add("ОШИБКА JSON: " + e.javaClass.simpleName + ": " + e.message)
+            throw e
+        }
         val source = root.getJSONObject("fields")
         val fields = fieldNames.mapNotNull { name ->
             val array = source.optJSONArray(name) ?: return@mapNotNull null
@@ -172,6 +211,7 @@ object WeatherApi {
             }
         }.toMap()
         Log.i(TAG, "Forecast parsed successfully; fields=${fields.size}")
+        WeatherDiagnostics.add("JSON успешно разобран. Получено погодных параметров: " + fields.size + ". Прогноз готов.")
         return WeatherForecast(root.optString("generated_at"), root.optString("forecast_cycle"), fields)
     }
 
