@@ -62,7 +62,7 @@ object WeatherApi {
                             elapsed("Отправка HTTP-запроса", m.sendingStart, m.sendingEnd)
                             elapsed("Ожидание первого ответа сервера", m.requestStart, m.responseStart)
                             elapsed("Получение ответа", m.responseStart, m.requestEnd)
-                            WeatherDiagnostics.add("Байты HTTP-обмена по данным Cronet: отправлено=" + m.sentByteCount + ", получено=" + m.receivedByteCount + "; протокол=" + (m.negotiatedProtocol ?: "не определён"))
+                            WeatherDiagnostics.add("Байты HTTP-обмена по данным Cronet: отправлено=" + m.sentByteCount + ", получено=" + m.receivedByteCount)
                         }
                     })
                     cronetEngine = engine
