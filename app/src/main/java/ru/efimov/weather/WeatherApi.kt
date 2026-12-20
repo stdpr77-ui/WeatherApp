@@ -38,7 +38,7 @@ object WeatherApi {
         Thread(runnable, "WeatherCronet").apply { isDaemon = true }
     }
 
-    private fun engine(context: Context): CronetEngine {
+    internal fun cronetEngine(context: Context): CronetEngine = engine(context)\n\n    internal fun cronetEngineOrNull(): CronetEngine? = cronetEngine\n\n    private fun engine(context: Context): CronetEngine {
         cronetEngine?.let { return it }
         return synchronized(this) {
             cronetEngine ?: CronetEngine.Builder(context.applicationContext)
