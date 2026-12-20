@@ -27,6 +27,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -458,6 +460,8 @@ private fun WeatherApp() {
 @Composable
 private fun DiagnosticsDialog(onDismiss: () -> Unit) {
     val scroll = rememberScrollState()
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.90f), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -471,6 +475,15 @@ private fun DiagnosticsDialog(onDismiss: () -> Unit) {
                 }
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        val logText = WeatherDiagnostics.snapshot()
+                        if (logText.isNotBlank()) {
+                            clipboardManager.setText(AnnotatedString(logText))
+                            Toast.makeText(context, "Логи скопированы: ${WeatherDiagnostics.entries.size} строк", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Журнал пуст", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("Копировать логи") }
                     TextButton(onClick = { WeatherDiagnostics.clear() }) { Text("Очистить") }
                     TextButton(onClick = onDismiss) { Text("Закрыть") }
                 }
