@@ -12,7 +12,8 @@ import android.os.Looper
 import android.location.Geocoder
 import android.widget.Toast
 import android.util.Log
-import java.util.Locale\nimport java.io.IOException
+import java.util.Locale
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
