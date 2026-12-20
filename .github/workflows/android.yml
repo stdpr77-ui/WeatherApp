@@ -6,9 +6,11 @@ on:
     branches:
       - main
       - feature/icon-ru-api
+      - feature/cronet-network-stack
   pull_request:
     branches:
       - main
+      - feature/icon-ru-api
 
 concurrency:
   group: weatherapp-android-build
