@@ -24,8 +24,12 @@ import kotlin.coroutines.resume
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
 import androidx.activity.ComponentActivity
@@ -101,6 +105,7 @@ private fun WeatherApp() {
     var forecastLoading by remember { mutableStateOf(false) }
     var forecastError by remember { mutableStateOf<String?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var diagnosticsOpen by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var favoriteSearch by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -323,6 +328,7 @@ private fun WeatherApp() {
         val coordinates = selectedCoordinates
         if (coordinates != null) {
             val (lat, lon) = coordinates
+            WeatherDiagnostics.add("Запуск загрузки прогноза для координат: широта=" + lat + ", долгота=" + lon)
             Log.i("WeatherForecast", "Запуск загрузки прогноза через Cronet: lat=$lat lon=$lon")
             forecastLoading = true
             forecastError = null
@@ -335,6 +341,7 @@ private fun WeatherApp() {
                 throw e
             } catch (e: Exception) {
                 forecastError = e.message ?: "Не удалось загрузить прогноз"
+                WeatherDiagnostics.add("ИТОГ: прогноз не загружен. " + e.javaClass.simpleName + ": " + (e.message ?: "причина не указана"))
                 Log.e("WeatherForecast", "Ошибка Cronet-запроса: ${e.javaClass.name}: ${e.message}", e)
             } finally {
                 forecastLoading = false
@@ -383,6 +390,7 @@ private fun WeatherApp() {
                     },
                     onSettingsClick = { settingsOpen = true },
                     onLocationClick = { selected = 2 },
+                    onDiagnosticsClick = { diagnosticsOpen = true },
                     forecast = forecast,
                     forecastLoading = forecastLoading,
                     forecastError = forecastError
@@ -422,6 +430,7 @@ private fun WeatherApp() {
                 )
             }
         }
+        if (diagnosticsOpen) DiagnosticsDialog(onDismiss = { diagnosticsOpen = false })
         if (settingsOpen) AlertDialog(
             onDismissRequest = { settingsOpen = false }, title = { Text("Настройки") },
             text = {
@@ -445,6 +454,30 @@ private fun WeatherApp() {
     }
 }
 
+
+@Composable
+private fun DiagnosticsDialog(onDismiss: () -> Unit) {
+    val scroll = rememberScrollState()
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.90f), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                Text("Диагностика соединения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Хронология геолокации, DNS, TCP, TLS, HTTP и разбора ответа. Новые события появляются автоматически.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
+                Text("Cronet показывает этап TLS и итоговые метрики, но не раскрывает содержимое отдельных TLS-пакетов. Поэтому журнал не утверждает, что ClientHello или TLS-данные отправлены, если библиотека этого не подтверждает.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(bottom = 10.dp))
+                HorizontalDivider()
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 8.dp)) {
+                    if (WeatherDiagnostics.entries.isEmpty()) Text("Событий пока нет. Обновите прогноз и откройте журнал снова.")
+                    else WeatherDiagnostics.entries.forEach { line -> Text(line, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { WeatherDiagnostics.clear() }) { Text("Очистить") }
+                    TextButton(onClick = onDismiss) { Text("Закрыть") }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun FavoritesScreen(
@@ -548,7 +581,7 @@ private fun FavoritesScreen(
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 private fun HomeScreen(
     modifier: Modifier = Modifier,
     locationLabel: String,
@@ -556,6 +589,7 @@ private fun HomeScreen(
     onRefresh: () -> Unit,
     onSettingsClick: () -> Unit,
     onLocationClick: () -> Unit,
+    onDiagnosticsClick: () -> Unit,
     forecast: WeatherForecast?,
     forecastLoading: Boolean,
     forecastError: String?
@@ -602,7 +636,7 @@ private fun HomeScreen(
             IconButton(onClick = onSettingsClick) { Icon(Icons.Default.Settings, "Настройки") }
             Text(
                 cleanPlaceName(locationLabel) ?: "Моё местоположение",
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp).clickable(onClick = onLocationClick),
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp).combinedClickable(onClick = onLocationClick, onLongClick = onDiagnosticsClick),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
