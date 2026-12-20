@@ -11,6 +11,7 @@ import android.location.LocationListener
 import android.os.Looper
 import android.location.Geocoder
 import android.widget.Toast
+import android.util.Log
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -201,6 +202,7 @@ private fun WeatherApp() {
         suspendCancellableCoroutine { continuation ->
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
+                    Log.i("WeatherLocation", "Получены координаты от $provider; ageMs=${System.currentTimeMillis() - location.time}")
                     if (continuation.isActive) continuation.resume(location)
                     try { manager.removeUpdates(this) } catch (_: Exception) {}
                 }
@@ -210,11 +212,13 @@ private fun WeatherApp() {
                 override fun onProviderDisabled(provider: String) {}
             }
             try {
+                Log.i("WeatherLocation", "Запрос координат: provider=$provider timeoutMs=$timeoutMs")
                 manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
                 continuation.invokeOnCancellation {
                     try { manager.removeUpdates(listener) } catch (_: Exception) {}
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.e("WeatherLocation", "Не удалось запросить координаты через $provider", e)
                 if (continuation.isActive) continuation.resume(null)
             }
         }
@@ -223,18 +227,40 @@ private fun WeatherApp() {
     suspend fun loadPhoneLocation() {
         val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        Log.i("WeatherLocation", "Старт определения местоположения: fine=$fine coarse=$coarse")
         if (!fine && !coarse) {
             locationLabel = "Моё местоположение"
+            forecastError = "Нет доступа к геолокации. Выберите населённый пункт во вкладке «Избранное»."
+            Log.w("WeatherLocation", "Нет разрешения на геолокацию; запрос прогноза по координатам невозможен")
             return
         }
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val cached = manager.getProviders(true).mapNotNull { provider ->
-            try { manager.getLastKnownLocation(provider) } catch (_: Exception) { null }
-        }.maxByOrNull { it.time }
+        val cached = try {
+            manager.getProviders(true).mapNotNull { provider ->
+                try { manager.getLastKnownLocation(provider) } catch (e: Exception) {
+                    Log.w("WeatherLocation", "Не удалось получить lastKnown для $provider", e)
+                    null
+                }
+            }.maxByOrNull { it.time }
+        } catch (e: Exception) {
+            Log.e("WeatherLocation", "Ошибка чтения последнего местоположения", e)
+            null
+        }
+
+        // Не ждём reverse-geocoding: если Android уже знает координаты, прогноз запрашивается сразу.
+        if (cached != null) {
+            Log.i("WeatherLocation", "Используем сохранённые координаты сразу; provider=${cached.provider}, ageMs=${System.currentTimeMillis() - cached.time}")
+            selectedLat = cached.latitude
+            selectedLon = cached.longitude
+            forecastError = null
+        } else {
+            Log.i("WeatherLocation", "Сохранённых координат нет; запрашиваем актуальные")
+        }
 
         try {
             val networkEnabled = try { manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) } catch (_: Exception) { false }
             val gpsEnabled = fine && try { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) } catch (_: Exception) { false }
+            Log.i("WeatherLocation", "Провайдеры: networkEnabled=$networkEnabled gpsEnabled=$gpsEnabled")
             val networkTask = if (networkEnabled) scope.async {
                 requestFreshLocation(manager, LocationManager.NETWORK_PROVIDER, 4500L)
             } else null
@@ -248,20 +274,29 @@ private fun WeatherApp() {
                 .maxByOrNull { it.time }
 
             if (bestLocation != null) {
-                // Не показываем координаты и промежуточные названия: обновляем заголовок один раз.
+                Log.i("WeatherLocation", "Выбраны координаты: provider=${bestLocation.provider}, ageMs=${System.currentTimeMillis() - bestLocation.time}")
+                // Сначала запускаем прогноз; определение названия места не должно задерживать API.
+                selectedLat = bestLocation.latitude
+                selectedLon = bestLocation.longitude
+                forecastError = null
                 val name = withTimeoutOrNull(8000L) {
                     resolveCoordinates(bestLocation.latitude, bestLocation.longitude)
                 }
                 val cleanedName = cleanPlaceName(name)
                 locationLabel = cleanedName ?: "Моё местоположение"
-                selectedLat = bestLocation.latitude
-                selectedLon = bestLocation.longitude
+                Log.i("WeatherLocation", "Определение названия завершено: ${locationLabel}")
             } else {
                 locationLabel = "Моё местоположение"
-                Toast.makeText(context, "Не удалось получить координаты. Проверьте настройки геолокации.", Toast.LENGTH_LONG).show()
+                forecastError = "Не удалось определить координаты. Разрешите геолокацию или выберите город во вкладке «Избранное»."
+                Log.e("WeatherLocation", "Координаты не получены: cached=null, networkEnabled=$networkEnabled, gpsEnabled=$gpsEnabled")
+                Toast.makeText(context, "Не удалось получить координаты. Выберите город во вкладке «Избранное».", Toast.LENGTH_LONG).show()
             }
         } catch (e: Exception) {
+            Log.e("WeatherLocation", "Ошибка при определении местоположения", e)
             if (locationLabel == "Определяем местоположение…") locationLabel = "Моё местоположение"
+            if (selectedLat == null || selectedLon == null) {
+                forecastError = "Ошибка геолокации: ${e.message ?: e.javaClass.simpleName}. Выберите город во вкладке «Избранное»."
+            }
             Toast.makeText(context, "Не удалось обновить местоположение телефона.", Toast.LENGTH_LONG).show()
         }
     }
@@ -285,15 +320,21 @@ private fun WeatherApp() {
         val lat = selectedLat
         val lon = selectedLon
         if (lat != null && lon != null) {
+            Log.i("WeatherForecast", "Запуск загрузки прогноза: lat=$lat lon=$lon")
             forecastLoading = true
             forecastError = null
             try {
-                forecast = withContext(Dispatchers.IO) { WeatherApi.fetch(lat, lon) }
+                val loaded = withContext(Dispatchers.IO) { WeatherApi.fetch(lat, lon) }
+                forecast = loaded
+                Log.i("WeatherForecast", "Прогноз загружен: fields=${loaded.fields.size}")
             } catch (e: Exception) {
                 forecastError = e.message ?: "Не удалось загрузить прогноз"
+                Log.e("WeatherForecast", "Ошибка загрузки прогноза: ${e.javaClass.name}: ${e.message}", e)
             } finally {
                 forecastLoading = false
             }
+        } else {
+            Log.w("WeatherForecast", "Загрузка не запущена: координаты отсутствуют (lat=$lat lon=$lon)")
         }
     }
 
@@ -359,9 +400,13 @@ private fun WeatherApp() {
                         scope.launch {
                             val coords = geocodePlace(place)
                             if (coords != null) {
+                                Log.i("WeatherLocation", "Выбрано сохранённое место «$place»: lat=${coords.latitude} lon=${coords.longitude}")
                                 selectedLat = coords.latitude
                                 selectedLon = coords.longitude
+                                forecastError = null
                             } else {
+                                Log.e("WeatherLocation", "Не удалось геокодировать выбранное место «$place»")
+                                forecastError = "Не удалось определить координаты места «$place». Попробуйте другое название."
                                 Toast.makeText(context, "Не удалось определить координаты этого места", Toast.LENGTH_LONG).show()
                             }
                         }
