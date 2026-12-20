@@ -41,7 +41,7 @@ object WeatherApi {
     )
 
     fun fetch(lat: Double, lon: Double): WeatherForecast {
-        val url = URL("https://191.44.63.29/forecast?lat=$lat&lon=$lon")
+        val url = URL("https://api.bnz-gkh.ru/forecast?lat=$lat&lon=$lon")
         val startedAt = System.nanoTime()
         var stage = "buildRequest"
         Log.i(TAG, "Request started: $url")
