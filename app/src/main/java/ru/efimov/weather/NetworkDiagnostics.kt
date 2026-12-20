@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 
 /**
  * Журналирует состояние сети Android и изменения сети по умолчанию.
@@ -113,8 +114,12 @@ object NetworkDiagnostics {
     private fun describeLink(links: LinkProperties): String {
         val dns = links.dnsServers.joinToString(", ") { it.hostAddress ?: "?" }
         val defaultRoute = links.routes.any { it.isDefaultRoute }
+        val privateDns = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            "Private DNS активен=${links.isPrivateDnsActive}; имя=${links.privateDnsServerName ?: "не задано"}"
+        } else {
+            "Private DNS: API Android не предоставляет сведения на этой версии"
+        }
         return "интерфейс=${links.interfaceName ?: "неизвестен"}; DNS=[${dns.ifBlank { "нет данных" }}]; " +
-            "маршрут по умолчанию=$defaultRoute; Private DNS активен=${links.isPrivateDnsActive}; " +
-            "имя Private DNS=${links.privateDnsServerName ?: "не задано"}"
+            "маршрут по умолчанию=$defaultRoute; $privateDns"
     }
 }
