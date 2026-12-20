@@ -10,7 +10,8 @@ import java.io.File
  */
 object CronetNetLog {
     private const val FILE_NAME = "cronet-netlog.json"
-    @Volatile private var recording = false\n    @Volatile private var activeFile: File? = null
+    @Volatile private var recording = false
+    @Volatile private var activeFile: File? = null
 
     fun file(context: Context): File = File(context.applicationContext.filesDir, FILE_NAME)
 
@@ -28,6 +29,7 @@ object CronetNetLog {
             }
             val engine = WeatherApi.cronetEngine(context)
             engine.startNetLogToFile(target.absolutePath, false)
+            activeFile = target
             recording = true
             WeatherDiagnostics.add("CHROMIUM NETLOG: запись начата в app-private файл; режим без cookies, паролей и содержимого передаваемых данных.")
             WeatherDiagnostics.add("CHROMIUM NETLOG: файл будет сформирован после остановки записи.")
@@ -44,7 +46,8 @@ object CronetNetLog {
         return try {
             WeatherApi.cronetEngineOrNull()?.stopNetLog()
             recording = false
-            val target = activeFile\n            activeFile = null
+            val target = activeFile
+            activeFile = null
             if (target != null && target.exists()) {
                 WeatherDiagnostics.add("CHROMIUM NETLOG: запись остановлена; размер файла=${target.length()} байт.")
                 target
