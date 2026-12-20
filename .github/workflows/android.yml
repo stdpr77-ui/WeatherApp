@@ -6,6 +6,9 @@ on:
     branches:
       - main
       - feature/icon-ru-api
+  pull_request:
+    branches:
+      - main
 
 concurrency:
   group: weatherapp-android-build
