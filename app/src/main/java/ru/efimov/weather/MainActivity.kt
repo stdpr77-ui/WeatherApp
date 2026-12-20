@@ -372,7 +372,17 @@ private fun WeatherApp() {
                         loaded = withContext(Dispatchers.IO) { WeatherApi.fetch(context, lat, lon) }
                         lastError = null
                         break
+                    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                        // Cronet can remain in DNS/TCP/TLS without any HTTP bytes. Treat its
+                        // 30-second request timeout as a retryable network failure, not as
+                        // cancellation of the whole screen/location coroutine.
+                        lastError = IOException("Тайм-аут: Cronet не завершил сетевой запрос за 30 секунд", e)
+                        if (attempt == 3) break
+                        val waitMs = 1_500L * attempt
+                        WeatherDiagnostics.add("ТАЙМ-АУТ Cronet: за 30 секунд ответ не получен. Повтор запроса через ${waitMs} мс; попытка $attempt из 3.")
+                        delay(waitMs)
                     } catch (e: kotlinx.coroutines.CancellationException) {
+                        // Real parent cancellation (coordinates changed / screen closed).
                         throw e
                     } catch (e: Exception) {
                         lastError = e
