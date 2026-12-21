@@ -542,11 +542,14 @@ private fun WeatherApp() {
                 } else {
                     diagnosticRunning = true
                     scope.launch {
-                        NetworkDiagnostics.logCurrent(context, "перед тестом общего OkHttp")
-                        withContext(Dispatchers.IO) {
-                            WeatherApi.diagnosticHttp(coordinates.first, coordinates.second)
+                        try {
+                            NetworkDiagnostics.logCurrent(context, "перед тестом общего OkHttp")
+                            withContext(Dispatchers.IO) {
+                                WeatherApi.diagnosticHttp(coordinates.first, coordinates.second)
+                            }
+                        } finally {
+                            diagnosticRunning = false
                         }
-                        diagnosticRunning = false
                     }
                 }
             }
