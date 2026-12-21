@@ -8,6 +8,11 @@ import org.chromium.net.RequestFinishedInfo
 import org.chromium.net.UrlRequest
 import org.chromium.net.UrlResponseInfo
 import org.json.JSONObject
+import okhttp3.ConnectionSpec
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.TlsVersion
+import java.util.concurrent.TimeUnit
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -71,6 +76,70 @@ object WeatherApi {
                     })
                     cronetEngine = engine
                 }
+        }
+    }
+
+    /**
+     * Отдельный диагностический запрос через OkHttp с TLS 1.2.
+     * Не используется основным загрузчиком прогноза: Cronet остаётся без изменений.
+     * Вызывать только с фонового потока.
+     */
+    fun diagnosticOkHttpTls12(lat: Double, lon: Double) {
+        val url = "https://api.bnz-gkh.ru/forecast?lat=$lat&lon=$lon"
+        val startedAt = System.nanoTime()
+        WeatherDiagnostics.add("OKHTTP TLS 1.2: начало отдельного диагностического GET-запроса.")
+        WeatherDiagnostics.add("OKHTTP TLS 1.2: ограничена только версия TLS; набор шифров оставлен стандартным для OkHttp.")
+
+        val tls12Spec = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+            .tlsVersions(TlsVersion.TLS_1_2)
+            .build()
+        val client = OkHttpClient.Builder()
+            .connectionSpecs(listOf(tls12Spec))
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-cache")
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val responseBytes = response.body?.bytes()?.size ?: 0
+                val elapsed = (System.nanoTime() - startedAt) / 1_000_000
+                WeatherDiagnostics.add(
+                    "OKHTTP TLS 1.2: получен HTTP \${response.code}; протокол=\${response.protocol}; " +
+                        "TLS=\${response.handshake?.tlsVersion ?: "не определён"}; " +
+                        "шифр=\${response.handshake?.cipherSuite ?: "не определён"}; " +
+                        "тело=\${responseBytes} байт; время=\${elapsed} мс."
+                )
+                if (!response.isSuccessful) {
+                    WeatherDiagnostics.add("OKHTTP TLS 1.2: сервер вернул неуспешный HTTP-код \${response.code}.")
+                } else {
+                    WeatherDiagnostics.add("OKHTTP TLS 1.2: диагностический запрос завершился успешно.")
+                }
+            }
+        } catch (e: Exception) {
+            val elapsed = (System.nanoTime() - startedAt) / 1_000_000
+            WeatherDiagnostics.add(
+                "ОШИБКА OKHTTP TLS 1.2 за \${elapsed} мс: \${e.javaClass.name}: \${e.message ?: "без сообщения"}"
+            )
+            var cause = e.cause
+            var depth = 1
+            while (cause != null && depth <= 8) {
+                WeatherDiagnostics.add(
+                    "Причина OKHTTP #\${depth}: \${cause.javaClass.name}: \${cause.message ?: "без сообщения"}"
+                )
+                cause = cause.cause
+                depth++
+            }
+        } finally {
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
         }
     }
 
