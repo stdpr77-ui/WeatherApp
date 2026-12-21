@@ -152,119 +152,71 @@ object WeatherApi {
     suspend fun fetch(context: Context, lat: Double, lon: Double): WeatherForecast {
         val url = "https://api.bnz-gkh.ru/forecast?lat=$lat&lon=$lon"
         val startedAt = System.nanoTime()
-        Log.i(TAG, "Starting bundled Chromium Cronet request: $url")
+        Log.i(TAG, "Starting OkHttp TLS 1.2 request: $url")
         WeatherDiagnostics.add("Начат запрос прогноза. Адрес: " + url)
-        WeatherDiagnostics.add("Создаётся GET-запрос; заголовки: Accept=application/json, Cache-Control=no-cache")
-        WeatherDiagnostics.add("Сетевой стек: Cronet (Chromium/BoringSSL); QUIC выключен, HTTP/2 включён; штатная проверка TLS-сертификата.")
+        WeatherDiagnostics.add("Сетевой стек прогноза: OkHttp; разрешён только TLS 1.2; TLS 1.3 отключён для основного запроса; стандартные наборы шифров; проверка сертификата включена.")
 
         val body = withTimeout(REQUEST_TIMEOUT_MS) {
             suspendCancellableCoroutine { continuation ->
-                val responseBytes = ByteArrayOutputStream()
-                var statusCode = -1
-
-                val callback = object : UrlRequest.Callback() {
-                    override fun onRedirectReceived(
-                        request: UrlRequest?,
-                        info: UrlResponseInfo?,
-                        newLocationUrl: String?
-                    ) {
-                        Log.i(TAG, "Cronet redirect: $newLocationUrl")
-                        WeatherDiagnostics.add("Перенаправление сервера: " + newLocationUrl)
-                        request?.followRedirect()
+                val tls12Spec = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+                    .tlsVersions(TlsVersion.TLS_1_2)
+                    .build()
+                val client = OkHttpClient.Builder()
+                    .connectionSpecs(listOf(tls12Spec))
+                    .connectTimeout(30, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .writeTimeout(30, TimeUnit.SECONDS)
+                    .callTimeout(30, TimeUnit.SECONDS)
+                    .build()
+                val request = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Accept", "application/json")
+                    .header("Cache-Control", "no-cache")
+                    .build()
+                val call = client.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                WeatherDiagnostics.add("Запрос передан OkHttp. Начинается DNS, TCP и TLS 1.2.")
+                call.enqueue(object : okhttp3.Callback {
+                    override fun onFailure(call: okhttp3.Call, e: IOException) {
+                        Log.e(TAG, "OkHttp TLS 1.2 request failed", e)
+                        WeatherDiagnostics.add("ОШИБКА СЕТИ OkHttp TLS 1.2: " + e.javaClass.simpleName + ": " + (e.message ?: "причина не указана"))
+                        var cause = e.cause
+                        var depth = 1
+                        while (cause != null && depth <= 8) {
+                            WeatherDiagnostics.add("Причина OkHttp #$depth: " + cause.javaClass.name + ": " + (cause.message ?: "без сообщения"))
+                            cause = cause.cause
+                            depth++
+                        }
+                        if (continuation.isActive) continuation.resumeWithException(e)
                     }
 
-                    override fun onResponseStarted(request: UrlRequest?, info: UrlResponseInfo?) {
-                        statusCode = info?.httpStatusCode ?: -1
-                        Log.i(TAG, "Cronet response headers received: HTTP $statusCode")
-                        WeatherDiagnostics.add("Получены HTTP-заголовки. Код ответа: " + statusCode)
-                        WeatherDiagnostics.add("Адрес ответа: " + (info?.url ?: "неизвестен") + "; протокол: " + (info?.negotiatedProtocol ?: "не определён"))
-                        WeatherDiagnostics.add("Начато чтение тела ответа.")
-                        request?.read(ByteBuffer.allocateDirect(READ_BUFFER_SIZE))
-                    }
-
-                    override fun onReadCompleted(
-                        request: UrlRequest?,
-                        info: UrlResponseInfo?,
-                        byteBuffer: ByteBuffer?
-                    ) {
-                        val buffer = byteBuffer
-                        if (buffer == null) {
-                            if (continuation.isActive) {
-                                continuation.resumeWithException(IOException("Cronet returned an empty read buffer"))
+                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                        try {
+                            response.use {
+                                val handshake = it.handshake
+                                WeatherDiagnostics.add(
+                                    "OkHttp TLS: HTTP ${it.code}; протокол=${it.protocol}; " +
+                                        "версия TLS=${handshake?.tlsVersion ?: "не определена"}; " +
+                                        "шифр=${handshake?.cipherSuite ?: "не определён"}."
+                                )
+                                val responseText = it.body?.string().orEmpty()
+                                if (!it.isSuccessful) throw IOException("HTTP ${it.code}: $responseText")
+                                if (continuation.isActive) continuation.resume(responseText)
                             }
-                            request?.cancel()
-                            return
-                        }
-
-                        buffer.flip()
-                        if (buffer.hasRemaining()) {
-                            val chunk = ByteArray(buffer.remaining())
-                            buffer.get(chunk)
-                            responseBytes.write(chunk)
-                            WeatherDiagnostics.add("Получена часть ответа: " + chunk.size + " байт; всего: " + responseBytes.size() + " байт.")
-                        }
-                        buffer.clear()
-                        request?.read(buffer)
-                    }
-
-                    override fun onSucceeded(request: UrlRequest?, info: UrlResponseInfo?) {
-                        if (!continuation.isActive) return
-                        val responseText = String(responseBytes.toByteArray(), Charsets.UTF_8)
-                        if (statusCode !in 200..299) {
-                            continuation.resumeWithException(IOException("HTTP $statusCode: $responseText"))
-                        } else {
-                            Log.i(TAG, "Cronet response completed: HTTP $statusCode, bytes=${responseBytes.size()}")
-                            WeatherDiagnostics.add("Передача ответа завершена. HTTP " + statusCode + ", получено " + responseBytes.size() + " байт.")
-                            continuation.resume(responseText)
+                        } catch (e: Exception) {
+                            if (continuation.isActive) continuation.resumeWithException(e)
+                        } finally {
+                            client.connectionPool.evictAll()
+                            client.dispatcher.executorService.shutdown()
                         }
                     }
-
-                    override fun onFailed(
-                        request: UrlRequest?,
-                        info: UrlResponseInfo?,
-                        error: CronetException?
-                    ) {
-                        Log.e(TAG, "Cronet network request failed", error)
-                        WeatherDiagnostics.add("ОШИБКА СЕТИ Cronet: " + (error?.javaClass?.simpleName ?: "неизвестная ошибка") + ": " + (error?.message ?: "причина не указана"))
-                        error?.cause?.let { WeatherDiagnostics.add("Внутренняя причина: " + it.javaClass.simpleName + ": " + it.message) }
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(
-                                IOException("Cronet request failed: ${error?.message ?: error?.javaClass?.simpleName}", error)
-                            )
-                        }
-                    }
-
-                    override fun onCanceled(request: UrlRequest?, info: UrlResponseInfo?) {
-                        Log.i(TAG, "Cronet request canceled")
-                        WeatherDiagnostics.add("Запрос отменён Cronet или приложением.")
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(IOException("Cronet request canceled"))
-                        }
-                    }
-                }
-
-                val request = try {
-                    engine(context).newUrlRequestBuilder(url, callback, callbackExecutor)
-                        .setHttpMethod("GET")
-                        .addHeader("Accept", "application/json")
-                        .addHeader("Cache-Control", "no-cache")
-                        .build()
-                } catch (e: Exception) {
-                    continuation.resumeWithException(e)
-                    return@suspendCancellableCoroutine
-                }
-
-                continuation.invokeOnCancellation {
-                    request.cancel()
-                }
-                WeatherDiagnostics.add("Запрос передан Cronet. Начинается обработка DNS, TCP и TLS.")
-                request.start()
-                WeatherDiagnostics.add("Вызван start(): Cronet начал обработку запроса.")
+                })
             }
         }
 
-        Log.i(TAG, "Cronet body received: ${body.length} chars after ${elapsedMs(startedAt)} ms")
-        WeatherDiagnostics.add("Тело ответа получено: " + body.length + " символов за " + elapsedMs(startedAt) + " мс. Начинается разбор JSON.")
+        Log.i(TAG, "OkHttp TLS 1.2 forecast received: ${body.length} chars after ${elapsedMs(startedAt)} ms")
+        WeatherDiagnostics.add("Тело ответа получено через OkHttp TLS 1.2: " + body.length + " символов за " + elapsedMs(startedAt) + " мс. Начинается разбор JSON.")
         val root = try { JSONObject(body) } catch (e: Exception) {
             WeatherDiagnostics.add("ОШИБКА JSON: " + e.javaClass.simpleName + ": " + e.message)
             throw e
