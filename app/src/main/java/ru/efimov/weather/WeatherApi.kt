@@ -3,13 +3,21 @@ package ru.efimov.weather
 import android.content.Context
 import android.util.Log
 import org.json.JSONObject
+import okhttp3.Call
+import okhttp3.Connection
 import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
+import okhttp3.Dns
 import okhttp3.EventListener
+import okhttp3.Handshake
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -35,9 +43,72 @@ object WeatherApi {
         "wind_gust_10m", "wind_u_10m", "wind_v_10m", "wind_speed_10m", "wind_direction_10m"
     )
 
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectionPool(ConnectionPool(2, 30, TimeUnit.SECONDS))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .eventListener(object : EventListener() {
+                override fun callStart(call: Call) {
+                    WeatherDiagnostics.add("OkHttp: вызов начат: ${call.request().url}")
+                }
+
+                override fun dnsStart(call: Call, domainName: String) {
+                    WeatherDiagnostics.add("OkHttp: DNS start: $domainName")
+                }
+
+                override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
+                    WeatherDiagnostics.add("OkHttp: DNS end: $domainName -> ${inetAddressList.joinToString()}")
+                }
+
+                override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                    WeatherDiagnostics.add("OkHttp: TCP connect start: $inetSocketAddress; proxy=$proxy")
+                }
+
+                override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
+                    WeatherDiagnostics.add("OkHttp: TCP connect end: $inetSocketAddress; protocol=$protocol")
+                }
+
+                override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) {
+                    WeatherDiagnostics.add("OkHttp: TCP connect failed: $inetSocketAddress; ${ioe.javaClass.simpleName}: ${ioe.message}")
+                }
+
+                override fun secureConnectStart(call: Call) {
+                    WeatherDiagnostics.add("OkHttp: TLS handshake start")
+                }
+
+                override fun secureConnectEnd(call: Call, handshake: Handshake?) {
+                    WeatherDiagnostics.add("OkHttp: TLS handshake end: version=${handshake?.tlsVersion}; cipher=${handshake?.cipherSuite}")
+                }
+
+                override fun requestHeadersStart(call: Call) {
+                    WeatherDiagnostics.add("OkHttp: отправка HTTP-заголовков")
+                }
+
+                override fun responseHeadersStart(call: Call) {
+                    WeatherDiagnostics.add("OkHttp: ожидание HTTP-заголовков ответа завершено, получен старт ответа")
+                }
+
+                override fun callEnd(call: Call) {
+                    WeatherDiagnostics.add("OkHttp: вызов завершён успешно")
+                }
+
+                override fun callFailed(call: Call, ioe: IOException) {
+                    WeatherDiagnostics.add("OkHttp: вызов завершился ошибкой: ${ioe.javaClass.name}: ${ioe.message}")
+                }
+            })
+            .build()
+    }
+
     private fun forecastRequest(lat: Double, lon: Double): Request =
         Request.Builder()
             .url("$API_BASE/forecast?lat=$lat&lon=$lon")
+            .header("User-Agent", USER_AGENT)
             .get()
             .build()
 
@@ -49,28 +120,29 @@ object WeatherApi {
             httpClient.newCall(forecastRequest(lat, lon)).execute().use { response ->
                 val bytes = response.body?.bytes()?.size ?: 0
                 WeatherDiagnostics.add(
-                    "ДИАГНОСТИКА HTTP: HTTP §{response.code}; protocol=§{response.protocol}; " +
-                        "TLS=§{response.handshake?.tlsVersion ?: "не определён"}; " +
-                        "cipher=§{response.handshake?.cipherSuite ?: "не определён"}; " +
-                        "body=§{bytes} байт; время=§{elapsedMs(startedAt)} мс."
+                    "ДИАГНОСТИКА HTTP: HTTP ${response.code}; protocol=${response.protocol}; " +
+                        "TLS=${response.handshake?.tlsVersion ?: "не определён"}; " +
+                        "cipher=${response.handshake?.cipherSuite ?: "не определён"}; " +
+                        "body=$bytes байт; время=${elapsedMs(startedAt)} мс."
                 )
             }
         } catch (e: Exception) {
-            WeatherDiagnostics.add("ДИАГНОСТИКА HTTP: ошибка за §{elapsedMs(startedAt)} мс: §{e.javaClass.name}: §{e.message ?: "без сообщения"}.")
+            WeatherDiagnostics.add("ДИАГНОСТИКА HTTP: ошибка за ${elapsedMs(startedAt)} мс: ${e.javaClass.name}: ${e.message ?: "без сообщения"}.")
             var cause = e.cause
             var depth = 1
             while (cause != null && depth <= 8) {
-                WeatherDiagnostics.add("Причина #$depth: §{cause.javaClass.name}: §{cause.message ?: "без сообщения"}.")
+                WeatherDiagnostics.add("Причина #$depth: ${cause.javaClass.name}: ${cause.message ?: "без сообщения"}.")
                 cause = cause.cause
                 depth++
             }
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     suspend fun fetch(context: Context, lat: Double, lon: Double): WeatherForecast {
         val startedAt = System.nanoTime()
         val request = forecastRequest(lat, lon)
-        Log.i(TAG, "Starting shared OkHttp request: §{request.url}")
+        Log.i(TAG, "Starting shared OkHttp request: ${request.url}")
         WeatherDiagnostics.add("ЗАПРОС ПРОГНОЗА: передача общему OkHttp-клиенту; штатное TLS-согласование, HTTP/1.1.")
         val body = suspendCancellableCoroutine<String> { continuation ->
             val call = httpClient.newCall(request)
@@ -79,15 +151,16 @@ object WeatherApi {
                 call.cancel()
             }
             call.enqueue(object : okhttp3.Callback {
-                override fun onFailure(call: okhttp3.Call, e: IOException) {
+                override fun onFailure(call: Call, e: IOException) {
                     Log.e(TAG, "Forecast HTTP request failed", e)
                     if (continuation.isActive) continuation.resumeWithException(e)
                 }
-                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+
+                override fun onResponse(call: Call, response: Response) {
                     try {
                         response.use {
                             val responseText = it.body?.string().orEmpty()
-                            if (!it.isSuccessful) throw IOException("HTTP §{it.code}: §{responseText.take(500)}")
+                            if (!it.isSuccessful) throw IOException("HTTP ${it.code}: ${responseText.take(500)}")
                             if (continuation.isActive) continuation.resume(responseText)
                         }
                     } catch (e: Exception) {
@@ -97,11 +170,11 @@ object WeatherApi {
             })
         }
 
-        WeatherDiagnostics.add("ЗАПРОС ПРОГНОЗА: HTTP-тело получено, §{body.length} символов за §{elapsedMs(startedAt)} мс; разбор JSON.")
+        WeatherDiagnostics.add("ЗАПРОС ПРОГНОЗА: HTTP-тело получено, ${body.length} символов за ${elapsedMs(startedAt)} мс; разбор JSON.")
         val root = try {
             JSONObject(body)
         } catch (e: Exception) {
-            WeatherDiagnostics.add("ОШИБКА JSON: §{e.javaClass.simpleName}: §{e.message}")
+            WeatherDiagnostics.add("ОШИБКА JSON: ${e.javaClass.simpleName}: ${e.message}")
             throw e
         }
         val source = root.getJSONObject("fields")
@@ -118,8 +191,8 @@ object WeatherApi {
                 )
             }
         }.toMap()
-        Log.i(TAG, "Forecast parsed successfully; fields=§{fields.size}")
-        WeatherDiagnostics.add("JSON успешно разобран. Получено погодных параметров: §{fields.size}. Прогноз готов.")
+        Log.i(TAG, "Forecast parsed successfully; fields=${fields.size}")
+        WeatherDiagnostics.add("JSON успешно разобран. Получено погодных параметров: ${fields.size}. Прогноз готов.")
         return WeatherForecast(root.optString("generated_at"), root.optString("forecast_cycle"), fields)
     }
 
