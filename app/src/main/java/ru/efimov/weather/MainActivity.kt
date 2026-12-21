@@ -544,7 +544,7 @@ private fun WeatherApp() {
                     scope.launch {
                         NetworkDiagnostics.logCurrent(context, "перед тестом общего OkHttp")
                         withContext(Dispatchers.IO) {
-                            WeatherApi.diagnosticOkHttpTls12(coordinates.first, coordinates.second)
+                            WeatherApi.diagnosticHttp(coordinates.first, coordinates.second)
                         }
                         diagnosticRunning = false
                     }
