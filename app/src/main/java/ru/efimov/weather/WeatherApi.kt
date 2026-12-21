@@ -89,7 +89,7 @@ object WeatherApi {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             val elapsed = elapsedMs(startedAt)
-            WeatherDiagnostics.add("ЭТАП 3/3 ЗАВЕРШЁН: HTTP body получено; $body.length символов; время=${elapsed} мс.".replace("$body.length", body.length.toString()))
+            WeatherDiagnostics.add("ЭТАП 3/3 ЗАВЕРШЁН: HTTP body получено; ${body.length} символов; время=${elapsed} мс.")
             if (code !in 200..299) throw IOException("HTTP $code: ${body.take(500)}")
             return HttpResult(code, body, cipher, certCount, elapsed)
         } catch (e: Exception) {
