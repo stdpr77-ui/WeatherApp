@@ -580,30 +580,11 @@ private fun DiagnosticsDialog(running: Boolean, onDismiss: () -> Unit, onCapture
     val scroll = rememberScrollState()
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
-    val netLogFile = CronetNetLog.file(context)
-    val saveNetLogLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            try {
-                if (!netLogFile.exists()) throw IOException("Файл NetLog ещё не создан")
-                val output = context.contentResolver.openOutputStream(uri)
-                    ?: throw IOException("Не удалось открыть выбранный файл")
-                output.use { destination ->
-                    netLogFile.inputStream().use { source -> source.copyTo(destination) }
-                }
-                Toast.makeText(context, "NetLog сохранён", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, "Не удалось сохранить NetLog: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.90f), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Text("Диагностика соединения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("Хронология геолокации, состояния сети Android, DNS, TCP, TLS, HTTP и разбора ответа. Новые события появляются автоматически.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
-                Text("Основной запрос и диагностика используют один OkHttp-клиент. Журнал отдельно показывает DNS, TCP, TLS, отправку HTTP-заголовков и получение ответа.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(bottom = 10.dp))
+                Text("Один общий OkHttp-клиент выполняет и обычный прогноз, и диагностические запросы. В журнале отдельно фиксируются DNS, TCP, TLS, отправка HTTP-заголовков и получение ответа.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
                 HorizontalDivider()
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 8.dp)) {
                     if (WeatherDiagnostics.entries.isEmpty()) Text("Событий пока нет. Обновите прогноз и откройте журнал снова.")
@@ -612,15 +593,7 @@ private fun DiagnosticsDialog(running: Boolean, onDismiss: () -> Unit, onCapture
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(enabled = !running, onClick = onCaptureRetry) { Text(if (running) "Запрос выполняется…" else "Повторить прогноз с журналом") }
-                    TextButton(
-                        enabled = netLogFile.exists() && netLogFile.length() > 0,
-                        onClick = { saveNetLogLauncher.launch("weather-cronet-netlog.json") }
-                    ) { Text("Сохранить NetLog") }
-                }
-                TextButton(enabled = !running, onClick = onRunOkHttpTls12) { Text("Отдельный тест того же HTTP-клиента") }
-                if (netLogFile.exists() && netLogFile.length() > 0) {
-                    Text("Файл Chromium NetLog готов: ${netLogFile.length()} байт.", fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f))
+                    TextButton(enabled = !running, onClick = onRunOkHttpTls12) { Text("Отдельный тест HTTP") }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = {
