@@ -189,6 +189,8 @@ object WeatherApi {
                             depth++
                         }
                         if (continuation.isActive) continuation.resumeWithException(e)
+                        client.connectionPool.evictAll()
+                        client.dispatcher.executorService.shutdown()
                     }
 
                     override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
