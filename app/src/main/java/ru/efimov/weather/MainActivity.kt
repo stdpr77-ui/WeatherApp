@@ -503,6 +503,20 @@ private fun WeatherApp() {
         }
         if (diagnosticsOpen) DiagnosticsDialog(
             onDismiss = { diagnosticsOpen = false },
+            onRunOkHttpTls12 = {
+                val coordinates = selectedCoordinates
+                if (coordinates == null) {
+                    WeatherDiagnostics.add("OKHTTP TLS 1.2 НЕ ЗАПУЩЕН: координаты для запроса отсутствуют.")
+                } else {
+                    WeatherDiagnostics.add("OKHTTP TLS 1.2: подготовка запроса с теми же координатами, что и прогноз.")
+                    scope.launch {
+                        NetworkDiagnostics.logCurrent(context, "перед тестом OkHttp TLS 1.2")
+                        withContext(Dispatchers.IO) {
+                            WeatherApi.diagnosticOkHttpTls12(coordinates.first, coordinates.second)
+                        }
+                    }
+                }
+            },
             onCaptureRetry = {
                 val coordinates = selectedCoordinates
                 if (coordinates == null) {
@@ -567,7 +581,7 @@ private fun WeatherApp() {
 
 
 @Composable
-private fun DiagnosticsDialog(onDismiss: () -> Unit, onCaptureRetry: () -> Unit) {
+private fun DiagnosticsDialog(onDismiss: () -> Unit, onCaptureRetry: () -> Unit, onRunOkHttpTls12: () -> Unit) {
     val scroll = rememberScrollState()
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
@@ -608,6 +622,7 @@ private fun DiagnosticsDialog(onDismiss: () -> Unit, onCaptureRetry: () -> Unit)
                         onClick = { saveNetLogLauncher.launch("weather-cronet-netlog.json") }
                     ) { Text("Сохранить NetLog") }
                 }
+                TextButton(onClick = onRunOkHttpTls12) { Text("Тест OkHttp TLS 1.2") }
                 if (netLogFile.exists() && netLogFile.length() > 0) {
                     Text("Файл Chromium NetLog готов: ${netLogFile.length()} байт.", fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f))
