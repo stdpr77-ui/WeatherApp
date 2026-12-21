@@ -57,5 +57,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     // Bundled Chromium Cronet: independent Chromium/BoringSSL network stack.
     implementation("org.chromium.net:cronet-bundled:500.1.0")
+    // Temporary independent TLS 1.2 diagnostic client; Cronet remains the production stack.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
