@@ -112,13 +112,13 @@ object WeatherApi {
                 val responseBytes = response.body?.bytes()?.size ?: 0
                 val elapsed = (System.nanoTime() - startedAt) / 1_000_000
                 WeatherDiagnostics.add(
-                    "OKHTTP TLS 1.2: получен HTTP \${response.code}; протокол=\${response.protocol}; " +
-                        "TLS=\${response.handshake?.tlsVersion ?: "не определён"}; " +
-                        "шифр=\${response.handshake?.cipherSuite ?: "не определён"}; " +
-                        "тело=\${responseBytes} байт; время=\${elapsed} мс."
+                    "OKHTTP TLS 1.2: получен HTTP ${response.code}; протокол=${response.protocol}; " +
+                        "TLS=${response.handshake?.tlsVersion ?: "не определён"}; " +
+                        "шифр=${response.handshake?.cipherSuite ?: "не определён"}; " +
+                        "тело=${responseBytes} байт; время=${elapsed} мс."
                 )
                 if (!response.isSuccessful) {
-                    WeatherDiagnostics.add("OKHTTP TLS 1.2: сервер вернул неуспешный HTTP-код \${response.code}.")
+                    WeatherDiagnostics.add("OKHTTP TLS 1.2: сервер вернул неуспешный HTTP-код ${response.code}.")
                 } else {
                     WeatherDiagnostics.add("OKHTTP TLS 1.2: диагностический запрос завершился успешно.")
                 }
@@ -126,13 +126,13 @@ object WeatherApi {
         } catch (e: Exception) {
             val elapsed = (System.nanoTime() - startedAt) / 1_000_000
             WeatherDiagnostics.add(
-                "ОШИБКА OKHTTP TLS 1.2 за \${elapsed} мс: \${e.javaClass.name}: \${e.message ?: "без сообщения"}"
+                "ОШИБКА OKHTTP TLS 1.2 за ${elapsed} мс: ${e.javaClass.name}: ${e.message ?: "без сообщения"}"
             )
             var cause = e.cause
             var depth = 1
             while (cause != null && depth <= 8) {
                 WeatherDiagnostics.add(
-                    "Причина OKHTTP #\${depth}: \${cause.javaClass.name}: \${cause.message ?: "без сообщения"}"
+                    "Причина OKHTTP #${depth}: ${cause.javaClass.name}: ${cause.message ?: "без сообщения"}"
                 )
                 cause = cause.cause
                 depth++
