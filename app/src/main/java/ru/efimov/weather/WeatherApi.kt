@@ -9,7 +9,9 @@ import org.chromium.net.UrlRequest
 import org.chromium.net.UrlResponseInfo
 import org.json.JSONObject
 import okhttp3.ConnectionSpec
+import okhttp3.CipherSuite
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.TlsVersion
 import java.util.concurrent.TimeUnit
@@ -90,15 +92,24 @@ object WeatherApi {
         WeatherDiagnostics.add("OKHTTP TLS 1.2: начало отдельного диагностического GET-запроса.")
         WeatherDiagnostics.add("OKHTTP TLS 1.2: ограничена только версия TLS; набор шифров оставлен стандартным для OkHttp.")
 
-        val tls12Spec = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+        val connectionSpec = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
             .tlsVersions(TlsVersion.TLS_1_2)
+            .cipherSuites(CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256)
             .build()
         val client = OkHttpClient.Builder()
-            .connectionSpecs(listOf(tls12Spec))
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(30, TimeUnit.SECONDS)
+            .connectionSpecs(listOf(connectionSpec))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                chain.proceed(
+                    chain.request().newBuilder()
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/91.0 Mobile Safari/537.36")
+                        .build()
+                )
+            }
             .build()
         val request = Request.Builder()
             .url(url)
@@ -158,15 +169,24 @@ object WeatherApi {
 
         val body = withTimeout(REQUEST_TIMEOUT_MS) {
             suspendCancellableCoroutine { continuation ->
-                val tls12Spec = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+                val connectionSpec = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
                     .tlsVersions(TlsVersion.TLS_1_2)
+                    .cipherSuites(CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256)
                     .build()
                 val client = OkHttpClient.Builder()
-                    .connectionSpecs(listOf(tls12Spec))
-                    .connectTimeout(30, TimeUnit.SECONDS)
-                    .readTimeout(30, TimeUnit.SECONDS)
-                    .writeTimeout(30, TimeUnit.SECONDS)
-                    .callTimeout(30, TimeUnit.SECONDS)
+                    .connectionSpecs(listOf(connectionSpec))
+                    .protocols(listOf(Protocol.HTTP_1_1))
+                    .connectTimeout(60, TimeUnit.SECONDS)
+                    .readTimeout(60, TimeUnit.SECONDS)
+                    .writeTimeout(60, TimeUnit.SECONDS)
+                    .callTimeout(60, TimeUnit.SECONDS)
+                    .addInterceptor { chain ->
+                        chain.proceed(
+                            chain.request().newBuilder()
+                                .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/91.0 Mobile Safari/537.36")
+                                .build()
+                        )
+                    }
                     .build()
                 val request = Request.Builder()
                     .url(url)
