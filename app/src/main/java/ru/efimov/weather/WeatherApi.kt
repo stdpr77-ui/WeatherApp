@@ -3,26 +3,15 @@ package ru.efimov.weather
 import android.content.Context
 import android.util.Log
 import org.json.JSONObject
-import okhttp3.Call
-import okhttp3.Connection
-import okhttp3.ConnectionPool
-import okhttp3.ConnectionSpec
-import okhttp3.Dns
-import okhttp3.EventListener
-import okhttp3.Handshake
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
 import java.io.IOException
 import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Proxy
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -35,7 +24,9 @@ data class WeatherForecast(val generatedAt: String, val cycle: String, val field
 object WeatherApi {
     private const val TAG = "WeatherApi"
     private const val API_BASE = "https://api.bnz-gkh.ru"
-    private const val USER_AGENT = "WeatherApp/0.23.0 (Android)"
+    private const val USER_AGENT = "WeatherApp/0.24.0 (Android)"
+    private const val CONNECT_TIMEOUT_MS = 12_000
+    private const val READ_TIMEOUT_MS = 25_000
 
     private val fieldNames = listOf(
         "cloud_cover", "dewpoint_2m", "precipitation_3h_mm", "precipitation_type",
@@ -43,131 +34,109 @@ object WeatherApi {
         "wind_gust_10m", "wind_u_10m", "wind_v_10m", "wind_speed_10m", "wind_direction_10m"
     )
 
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
-            .protocols(listOf(Protocol.HTTP_1_1))
-            .connectionPool(ConnectionPool(2, 30, TimeUnit.SECONDS))
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .eventListener(object : EventListener() {
-                override fun callStart(call: Call) {
-                    WeatherDiagnostics.add("OkHttp: вызов начат: ${call.request().url}")
-                }
+    private fun forecastUrl(lat: Double, lon: Double): URL =
+        URL("$API_BASE/forecast?lat=$lat&lon=$lon")
 
-                override fun dnsStart(call: Call, domainName: String) {
-                    WeatherDiagnostics.add("OkHttp: DNS start: $domainName")
-                }
+    private fun openConnection(url: URL): HttpsURLConnection =
+        (url.openConnection() as HttpsURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            useCaches = false
+            instanceFollowRedirects = false
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "application/json")
+        }
 
-                override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
-                    WeatherDiagnostics.add("OkHttp: DNS end: $domainName -> ${inetAddressList.joinToString()}")
-                }
+    private data class HttpResult(
+        val code: Int,
+        val body: String,
+        val cipherSuite: String?,
+        val serverCertificates: Int,
+        val elapsedMs: Long
+    )
 
-                override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
-                    WeatherDiagnostics.add("OkHttp: TCP connect start: $inetSocketAddress; proxy=$proxy")
-                }
-
-                override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
-                    WeatherDiagnostics.add("OkHttp: TCP connect end: $inetSocketAddress; protocol=$protocol")
-                }
-
-                override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) {
-                    WeatherDiagnostics.add("OkHttp: TCP connect failed: $inetSocketAddress; ${ioe.javaClass.simpleName}: ${ioe.message}")
-                }
-
-                override fun secureConnectStart(call: Call) {
-                    WeatherDiagnostics.add("OkHttp: TLS handshake start")
-                }
-
-                override fun secureConnectEnd(call: Call, handshake: Handshake?) {
-                    WeatherDiagnostics.add("OkHttp: TLS handshake end: version=${handshake?.tlsVersion}; cipher=${handshake?.cipherSuite}")
-                }
-
-                override fun requestHeadersStart(call: Call) {
-                    WeatherDiagnostics.add("OkHttp: отправка HTTP-заголовков")
-                }
-
-                override fun responseHeadersStart(call: Call) {
-                    WeatherDiagnostics.add("OkHttp: ожидание HTTP-заголовков ответа завершено, получен старт ответа")
-                }
-
-                override fun callEnd(call: Call) {
-                    WeatherDiagnostics.add("OkHttp: вызов завершён успешно")
-                }
-
-                override fun callFailed(call: Call, ioe: IOException) {
-                    WeatherDiagnostics.add("OkHttp: вызов завершился ошибкой: ${ioe.javaClass.name}: ${ioe.message}")
-                }
-            })
-            .build()
-    }
-
-    private fun forecastRequest(lat: Double, lon: Double): Request =
-        Request.Builder()
-            .url("$API_BASE/forecast?lat=$lat&lon=$lon")
-            .header("User-Agent", USER_AGENT)
-            .get()
-            .build()
-
-    // Диагностика использует тот же клиент и тот же TLS, что и рабочий запрос.
-    fun diagnosticHttp(lat: Double, lon: Double) {
+    private fun executeRequest(lat: Double, lon: Double, activeConnection: AtomicReference<HttpsURLConnection?>? = null): HttpResult {
         val startedAt = System.nanoTime()
-        WeatherDiagnostics.add("ДИАГНОСТИКА HTTP: один GET через общий OkHttp-клиент; штатное согласование TLS и cipher suites; HTTP/1.1.")
+        val url = forecastUrl(lat, lon)
+        WeatherDiagnostics.add("HttpsURLConnection: запрос начат: $url")
         try {
-            httpClient.newCall(forecastRequest(lat, lon)).execute().use { response ->
-                val bytes = response.body?.bytes()?.size ?: 0
-                WeatherDiagnostics.add(
-                    "ДИАГНОСТИКА HTTP: HTTP ${response.code}; protocol=${response.protocol}; " +
-                        "TLS=${response.handshake?.tlsVersion ?: "не определён"}; " +
-                        "cipher=${response.handshake?.cipherSuite ?: "не определён"}; " +
-                        "body=$bytes байт; время=${elapsedMs(startedAt)} мс."
-                )
-            }
+            val addresses = InetAddress.getAllByName(url.host)
+            WeatherDiagnostics.add("HttpsURLConnection: DNS: ${url.host} -> ${addresses.joinToString()}")
         } catch (e: Exception) {
-            WeatherDiagnostics.add("ДИАГНОСТИКА HTTP: ошибка за ${elapsedMs(startedAt)} мс: ${e.javaClass.name}: ${e.message ?: "без сообщения"}.")
+            WeatherDiagnostics.add("HttpsURLConnection: ошибка DNS: ${e.javaClass.name}: ${e.message}")
+            throw e
+        }
+
+        val connection = openConnection(url)
+        activeConnection?.set(connection)
+        try {
+            if (activeConnection != null && Thread.currentThread().isInterrupted) {
+                connection.disconnect()
+                throw IOException("Запрос прерван до подключения")
+            }
+            WeatherDiagnostics.add("HttpsURLConnection: TCP/TLS connect; timeout connect=${CONNECT_TIMEOUT_MS}ms, read=${READ_TIMEOUT_MS}ms")
+            val code = connection.responseCode
+            val cipher = try { connection.cipherSuite } catch (_: Exception) { null }
+            val certCount = try { connection.serverCertificates.size } catch (_: Exception) { 0 }
+            WeatherDiagnostics.add("HttpsURLConnection: TLS установлен; cipherSuite=${cipher ?: "недоступен"}; serverCertificates=$certCount")
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val elapsed = elapsedMs(startedAt)
+            WeatherDiagnostics.add("HttpsURLConnection: HTTP $code; body=${body.length} символов; время=${elapsed} мс")
+            if (code !in 200..299) throw IOException("HTTP $code: ${body.take(500)}")
+            return HttpResult(code, body, cipher, certCount, elapsed)
+        } catch (e: Exception) {
+            WeatherDiagnostics.add("HttpsURLConnection: ошибка за ${elapsedMs(startedAt)} мс: ${e.javaClass.name}: ${e.message ?: "без сообщения"}")
             var cause = e.cause
             var depth = 1
             while (cause != null && depth <= 8) {
-                WeatherDiagnostics.add("Причина #$depth: ${cause.javaClass.name}: ${cause.message ?: "без сообщения"}.")
+                WeatherDiagnostics.add("HttpsURLConnection: причина #$depth: ${cause.javaClass.name}: ${cause.message ?: "без сообщения"}")
                 cause = cause.cause
                 depth++
             }
+            throw e
+        } finally {
+            activeConnection?.compareAndSet(connection, null)
+            connection.disconnect()
+            WeatherDiagnostics.add("HttpsURLConnection: соединение закрыто")
+        }
+    }
+
+    // Диагностический GET использует тот же встроенный Android HTTPS-клиент, что и рабочий запрос.
+    fun diagnosticHttp(lat: Double, lon: Double) {
+        val startedAt = System.nanoTime()
+        WeatherDiagnostics.add("ДИАГНОСТИКА HTTPS: один GET через HttpsURLConnection; системная проверка TLS-сертификата включена.")
+        try {
+            val result = executeRequest(lat, lon)
+            WeatherDiagnostics.add("ДИАГНОСТИКА HTTPS: успешно; HTTP ${result.code}; cipherSuite=${result.cipherSuite ?: "не определён"}; сертификатов=${result.serverCertificates}; время=${elapsedMs(startedAt)} мс.")
+        } catch (e: Exception) {
+            WeatherDiagnostics.add("ДИАГНОСТИКА HTTPS: ошибка: ${e.javaClass.name}: ${e.message ?: "без сообщения"}.")
         }
     }
 
     @Suppress("UNUSED_PARAMETER")
     suspend fun fetch(context: Context, lat: Double, lon: Double): WeatherForecast {
         val startedAt = System.nanoTime()
-        val request = forecastRequest(lat, lon)
-        Log.i(TAG, "Starting shared OkHttp request: ${request.url}")
-        WeatherDiagnostics.add("ЗАПРОС ПРОГНОЗА: передача общему OkHttp-клиенту; штатное TLS-согласование, HTTP/1.1.")
+        val activeConnection = AtomicReference<HttpsURLConnection?>(null)
+        val worker = AtomicReference<Thread?>(null)
+        WeatherDiagnostics.add("ЗАПРОС ПРОГНОЗА: HttpsURLConnection; системный TLS Android; без OkHttp.")
         val body = suspendCancellableCoroutine<String> { continuation ->
-            val call = httpClient.newCall(request)
-            continuation.invokeOnCancellation {
-                WeatherDiagnostics.add("ЗАПРОС ПРОГНОЗА: корутина отменена; активный HTTP-вызов отменяется.")
-                call.cancel()
-            }
-            call.enqueue(object : okhttp3.Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    Log.e(TAG, "Forecast HTTP request failed", e)
+            val thread = Thread({
+                try {
+                    val result = executeRequest(lat, lon, activeConnection)
+                    if (continuation.isActive) continuation.resume(result.body)
+                } catch (e: Exception) {
                     if (continuation.isActive) continuation.resumeWithException(e)
                 }
-
-                override fun onResponse(call: Call, response: Response) {
-                    try {
-                        response.use {
-                            val responseText = it.body?.string().orEmpty()
-                            if (!it.isSuccessful) throw IOException("HTTP ${it.code}: ${responseText.take(500)}")
-                            if (continuation.isActive) continuation.resume(responseText)
-                        }
-                    } catch (e: Exception) {
-                        if (continuation.isActive) continuation.resumeWithException(e)
-                    }
-                }
-            })
+            }, "WeatherHttpsRequest")
+            worker.set(thread)
+            continuation.invokeOnCancellation {
+                WeatherDiagnostics.add("ЗАПРОС ПРОГНОЗА: отмена; закрываем активное HTTPS-соединение.")
+                activeConnection.getAndSet(null)?.disconnect()
+                worker.get()?.interrupt()
+            }
+            if (continuation.isActive) thread.start()
         }
 
         WeatherDiagnostics.add("ЗАПРОС ПРОГНОЗА: HTTP-тело получено, ${body.length} символов за ${elapsedMs(startedAt)} мс; разбор JSON.")
