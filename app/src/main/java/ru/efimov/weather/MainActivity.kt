@@ -408,7 +408,7 @@ private fun WeatherApp() {
                     val e = lastError ?: IOException("Не удалось загрузить прогноз")
                     forecastError = e.message ?: "Не удалось загрузить прогноз"
                     WeatherDiagnostics.add("ИТОГ: прогноз не загружен после 3 попыток. " + e.javaClass.simpleName + ": " + (e.message ?: "причина не указана"))
-                    Log.e("WeatherForecast", "Ошибка Cronet-запроса: ${e.javaClass.name}: ${e.message}", e)
+                    Log.e("WeatherForecast", "Ошибка OkHttp-запроса: ${e.javaClass.name}: ${e.message}", e)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 WeatherDiagnostics.add("Запрос отменён приложением: координаты действительно изменились или экран/задача был закрыт.")
