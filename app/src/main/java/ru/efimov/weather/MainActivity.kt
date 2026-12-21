@@ -106,6 +106,7 @@ private fun WeatherApp() {
     var selectedCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var forecast by remember { mutableStateOf<WeatherForecast?>(null) }
     var forecastLoading by remember { mutableStateOf(false) }
+    var diagnosticRunning by remember { mutableStateOf(false) }
     var forecastError by remember { mutableStateOf<String?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
     var diagnosticsOpen by remember { mutableStateOf(false) }
@@ -501,54 +502,51 @@ private fun WeatherApp() {
             }
         }
         if (diagnosticsOpen) DiagnosticsDialog(
+            running = diagnosticRunning,
             onDismiss = { diagnosticsOpen = false },
-            onRunOkHttpTls12 = {
+            onCaptureRetry = {
                 val coordinates = selectedCoordinates
                 if (coordinates == null) {
-                    WeatherDiagnostics.add("OKHTTP TLS 1.2 НЕ ЗАПУЩЕН: координаты для запроса отсутствуют.")
+                    WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС НЕ ЗАПУЩЕН: координаты отсутствуют.")
+                } else if (diagnosticRunning || forecastLoading) {
+                    WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС ПРОПУЩЕН: другой запрос уже выполняется.")
                 } else {
-                    WeatherDiagnostics.add("OKHTTP TLS 1.2: подготовка запроса с теми же координатами, что и прогноз.")
+                    diagnosticRunning = true
+                    diagnosticsOpen = false
                     scope.launch {
-                        NetworkDiagnostics.logCurrent(context, "перед тестом OkHttp TLS 1.2")
-                        withContext(Dispatchers.IO) {
-                            WeatherApi.diagnosticOkHttpTls12(coordinates.first, coordinates.second)
+                        forecastLoading = true
+                        forecastError = null
+                        NetworkDiagnostics.logCurrent(context, "перед диагностическим запросом OkHttp")
+                        WeatherDiagnostics.add("ДИАГНОСТИКА: повторяем реальный запрос прогноза через тот же OkHttp-клиент.")
+                        try {
+                            val result = WeatherApi.fetch(context, coordinates.first, coordinates.second)
+                            forecast = result
+                            WeatherDiagnostics.add("ДИАГНОСТИКА: прогноз успешно получен через OkHttp.")
+                        } catch (e: Exception) {
+                            forecastError = e.message ?: e.javaClass.simpleName
+                            WeatherDiagnostics.add("ДИАГНОСТИКА: ошибка ${e.javaClass.name}: ${e.message ?: "без сообщения"}")
+                        } finally {
+                            forecastLoading = false
+                            diagnosticRunning = false
+                            diagnosticsOpen = true
                         }
                     }
                 }
             },
-            onCaptureRetry = {
+            onRunOkHttpTls12 = {
                 val coordinates = selectedCoordinates
                 if (coordinates == null) {
-                    WeatherDiagnostics.add("ЗАХВАТ NETLOG НЕ ЗАПУЩЕН: координаты для запроса отсутствуют.")
+                    WeatherDiagnostics.add("ТЕСТ HTTP НЕ ЗАПУЩЕН: координаты отсутствуют.")
+                } else if (diagnosticRunning || forecastLoading) {
+                    WeatherDiagnostics.add("ТЕСТ HTTP ПРОПУЩЕН: другой запрос уже выполняется.")
                 } else {
-                    diagnosticsOpen = false
-                    val netLog = CronetNetLog.start(context)
-                    if (netLog != null) {
-                        scope.launch {
-                            forecastLoading = true
-                            forecastError = null
-                            NetworkDiagnostics.logCurrent(context, "перед диагностическим запросом")
-                            WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС: запускается один запрос прогноза с активным Chromium NetLog.")
-                            try {
-                                val result = WeatherApi.fetch(context, coordinates.first, coordinates.second)
-                                forecast = result
-                                WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС: прогноз успешно получен.")
-                            } catch (e: Exception) {
-                                forecastError = e.message ?: e.javaClass.simpleName
-                                WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС: ошибка ${e.javaClass.simpleName}: ${e.message}")
-                            } finally {
-                                val saved = CronetNetLog.stop()
-                                WeatherDiagnostics.add(
-                                    if (saved != null && saved.exists()) "CHROMIUM NETLOG ГОТОВ: ${saved.length()} байт. Его можно сохранить кнопкой в журнале."
-                                    else "CHROMIUM NETLOG: файл не сформирован."
-                                )
-                                forecastLoading = false
-                                diagnosticsOpen = true
-                            }
+                    diagnosticRunning = true
+                    scope.launch {
+                        NetworkDiagnostics.logCurrent(context, "перед тестом общего OkHttp")
+                        withContext(Dispatchers.IO) {
+                            WeatherApi.diagnosticOkHttpTls12(coordinates.first, coordinates.second)
                         }
-                    } else {
-                        WeatherDiagnostics.add("CHROMIUM NETLOG: не удалось начать запись; запрос не запускался.")
-                        diagnosticsOpen = true
+                        diagnosticRunning = false
                     }
                 }
             }
@@ -578,7 +576,7 @@ private fun WeatherApp() {
 
 
 @Composable
-private fun DiagnosticsDialog(onDismiss: () -> Unit, onCaptureRetry: () -> Unit, onRunOkHttpTls12: () -> Unit) {
+private fun DiagnosticsDialog(running: Boolean, onDismiss: () -> Unit, onCaptureRetry: () -> Unit, onRunOkHttpTls12: () -> Unit) {
     val scroll = rememberScrollState()
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
@@ -605,7 +603,7 @@ private fun DiagnosticsDialog(onDismiss: () -> Unit, onCaptureRetry: () -> Unit,
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Text("Диагностика соединения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text("Хронология геолокации, состояния сети Android, DNS, TCP, TLS, HTTP и разбора ответа. Новые события появляются автоматически.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
-                Text("Cronet показывает этап TLS и итоговые метрики, но не раскрывает содержимое отдельных TLS-пакетов. Поэтому журнал не утверждает, что ClientHello или TLS-данные отправлены, если библиотека этого не подтверждает.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(bottom = 10.dp))
+                Text("Основной запрос и диагностика используют один OkHttp-клиент. Журнал отдельно показывает DNS, TCP, TLS, отправку HTTP-заголовков и получение ответа.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(bottom = 10.dp))
                 HorizontalDivider()
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 8.dp)) {
                     if (WeatherDiagnostics.entries.isEmpty()) Text("Событий пока нет. Обновите прогноз и откройте журнал снова.")
@@ -613,13 +611,13 @@ private fun DiagnosticsDialog(onDismiss: () -> Unit, onCaptureRetry: () -> Unit,
                 }
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onCaptureRetry) { Text("Захватить запрос с NetLog") }
+                    TextButton(enabled = !running, onClick = onCaptureRetry) { Text(if (running) "Запрос выполняется…" else "Повторить прогноз с журналом") }
                     TextButton(
                         enabled = netLogFile.exists() && netLogFile.length() > 0,
                         onClick = { saveNetLogLauncher.launch("weather-cronet-netlog.json") }
                     ) { Text("Сохранить NetLog") }
                 }
-                TextButton(onClick = onRunOkHttpTls12) { Text("Тест OkHttp TLS 1.2") }
+                TextButton(enabled = !running, onClick = onRunOkHttpTls12) { Text("Отдельный тест того же HTTP-клиента") }
                 if (netLogFile.exists() && netLogFile.length() > 0) {
                     Text("Файл Chromium NetLog готов: ${netLogFile.length()} байт.", fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f))
