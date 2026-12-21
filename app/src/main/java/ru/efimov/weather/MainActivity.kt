@@ -364,7 +364,7 @@ private fun WeatherApp() {
 
             WeatherDiagnostics.add("Запуск загрузки прогноза для стабильных координат: широта=$lat, долгота=$lon")
             NetworkDiagnostics.logCurrent(context, "непосредственно перед запросом прогноза")
-            Log.i("WeatherForecast", "Запуск загрузки прогноза через Cronet: lat=$lat lon=$lon")
+            Log.i("WeatherForecast", "Запуск загрузки прогноза через общий OkHttp: lat=$lat lon=$lon")
             forecastLoading = true
             forecastError = null
             try {
@@ -375,17 +375,16 @@ private fun WeatherApp() {
                     attemptsUsed = attempt
                     try {
                         WeatherDiagnostics.add("Попытка загрузки прогноза: $attempt из 3.")
-                        loaded = withContext(Dispatchers.IO) { WeatherApi.fetch(context, lat, lon) }
+                        loaded = WeatherApi.fetch(context, lat, lon)
                         lastError = null
                         break
-                    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                        // Cronet can remain in DNS/TCP/TLS without any HTTP bytes. Treat its
-                        // 30-second request timeout as a retryable network failure, not as
-                        // cancellation of the whole screen/location coroutine.
-                        lastError = IOException("Тайм-аут: Cronet не завершил сетевой запрос за 30 секунд", e)
+                    } catch (e: IOException) {
+                        // Ошибки DNS/TCP/TLS/HTTP повторяем ограниченно. Таймаут одного
+                        // вызова ограничен самим OkHttp-клиентом (25 секунд).
+                        lastError = e
                         if (attempt == 3) break
                         val waitMs = 1_500L * attempt
-                        WeatherDiagnostics.add("ТАЙМ-АУТ Cronet: за 30 секунд ответ не получен. Повтор запроса через ${waitMs} мс; попытка $attempt из 3.")
+                        WeatherDiagnostics.add("СЕТЕВАЯ ОШИБКА: ${e.javaClass.simpleName}: ${e.message ?: "без сообщения"}. Повтор через ${waitMs} мс; попытка $attempt из 3.")
                         delay(waitMs)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         // Real parent cancellation (coordinates changed / screen closed).
@@ -403,7 +402,7 @@ private fun WeatherApp() {
                 if (successfulForecast != null) {
                     forecast = successfulForecast
                     WeatherDiagnostics.add("ИТОГ: прогноз успешно загружен. Число попыток: $attemptsUsed.")
-                    Log.i("WeatherForecast", "Прогноз загружен через Cronet: fields=${successfulForecast.fields.size}")
+                    Log.i("WeatherForecast", "Прогноз загружен через OkHttp: fields=${successfulForecast.fields.size}")
                 } else {
                     val e = lastError ?: IOException("Не удалось загрузить прогноз")
                     forecastError = e.message ?: "Не удалось загрузить прогноз"
@@ -531,9 +530,7 @@ private fun WeatherApp() {
                             NetworkDiagnostics.logCurrent(context, "перед диагностическим запросом")
                             WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС: запускается один запрос прогноза с активным Chromium NetLog.")
                             try {
-                                val result = withContext(Dispatchers.IO) {
-                                    WeatherApi.fetch(context, coordinates.first, coordinates.second)
-                                }
+                                val result = WeatherApi.fetch(context, coordinates.first, coordinates.second)
                                 forecast = result
                                 WeatherDiagnostics.add("ДИАГНОСТИЧЕСКИЙ ЗАПРОС: прогноз успешно получен.")
                             } catch (e: Exception) {
