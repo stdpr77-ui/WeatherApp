@@ -24,7 +24,7 @@ data class WeatherForecast(val generatedAt: String, val cycle: String, val field
 object WeatherApi {
     private const val TAG = "WeatherApi"
     private const val API_BASE = "https://api.bnz-gkh.ru"
-    private const val USER_AGENT = "WeatherApp/0.24.0 (Android)"
+    private const val USER_AGENT = "WeatherApp/0.25.0 (Android)"
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 25_000
 
