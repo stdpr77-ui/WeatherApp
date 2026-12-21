@@ -75,15 +75,21 @@ object WeatherApi {
                 connection.disconnect()
                 throw IOException("Запрос прерван до подключения")
             }
-            WeatherDiagnostics.add("HttpsURLConnection: TCP/TLS connect; timeout connect=${CONNECT_TIMEOUT_MS}ms, read=${READ_TIMEOUT_MS}ms")
+            WeatherDiagnostics.add("ЭТАП 1/3: начинаем connection.connect(); ожидаем TCP и TLS handshake.")
+            connection.connect()
+            val cipher = connection.cipherSuite
+            val certCount = connection.serverCertificates.size
+            WeatherDiagnostics.add("ЭТАП 1/3 ЗАВЕРШЁН: TLS handshake установлен; cipherSuite=$cipher; serverCertificates=$certCount; время=${elapsedMs(startedAt)} мс.")
+
+            WeatherDiagnostics.add("ЭТАП 2/3: TLS установлен; запрашиваем HTTP status и response headers.")
             val code = connection.responseCode
-            val cipher = try { connection.cipherSuite } catch (_: Exception) { null }
-            val certCount = try { connection.serverCertificates.size } catch (_: Exception) { 0 }
-            WeatherDiagnostics.add("HttpsURLConnection: TLS установлен; cipherSuite=${cipher ?: "недоступен"}; serverCertificates=$certCount")
+            WeatherDiagnostics.add("ЭТАП 2/3 ЗАВЕРШЁН: получен HTTP $code; время=${elapsedMs(startedAt)} мс.")
+
+            WeatherDiagnostics.add("ЭТАП 3/3: начинаем чтение HTTP body.")
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             val elapsed = elapsedMs(startedAt)
-            WeatherDiagnostics.add("HttpsURLConnection: HTTP $code; body=${body.length} символов; время=${elapsed} мс")
+            WeatherDiagnostics.add("ЭТАП 3/3 ЗАВЕРШЁН: HTTP body получено; $body.length символов; время=${elapsed} мс.".replace("$body.length", body.length.toString()))
             if (code !in 200..299) throw IOException("HTTP $code: ${body.take(500)}")
             return HttpResult(code, body, cipher, certCount, elapsed)
         } catch (e: Exception) {
