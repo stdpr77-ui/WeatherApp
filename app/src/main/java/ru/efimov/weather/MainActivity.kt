@@ -821,13 +821,24 @@ private fun HomeScreen(
                 SectionCard(title = "Прогноз по дням · доступный период") {
                     val points = forecast?.fields?.get("temperature_2m").orEmpty()
                     val days = points.indices.groupBy { points[it].validTime.take(10) }
+                    val dailyPrecipitation = forecast?.fields?.get("precipitation_daily_mm").orEmpty()
+                        .associateBy { it.date ?: it.validTime.take(10) }
                     days.entries.forEachIndexed { dayIndex, entry ->
                         val values = entry.value.map { points[it].value }
+                        val dateKey = points[entry.value.first()].validTime.take(10)
+                        val dailyRain = dailyPrecipitation[dateKey]
                         Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(if (dayIndex == 0) "Ближайший период" else formatForecastDate(points[entry.value.first()].validTime),
                                 Modifier.weight(1f), fontWeight = if (dayIndex == 0) FontWeight.Bold else FontWeight.Normal)
-                            Text(values.maxOrNull()?.toInt().toString() + "° / " + values.minOrNull()?.toInt().toString() + "°",
-                                fontWeight = FontWeight.SemiBold)
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(values.maxOrNull()?.toInt().toString() + "° / " + values.minOrNull()?.toInt().toString() + "°",
+                                    fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    dailyRain?.let { "Осадки: %.1f мм".format(it.value) } ?: "Осадки: —",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f)
+                                )
+                            }
                         }
                         if (dayIndex != days.size - 1) HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
                     }
