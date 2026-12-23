@@ -16,7 +16,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-data class WeatherPoint(val validTime: String, val value: Double, val units: String, val typeName: String? = null)
+data class WeatherPoint(val validTime: String, val value: Double, val units: String, val typeName: String? = null, val date: String? = null)
 data class WeatherForecast(val generatedAt: String, val cycle: String, val fields: Map<String, List<WeatherPoint>>) {
     fun at(name: String, index: Int = 0): WeatherPoint? = fields[name]?.getOrNull(index)
 }
@@ -29,7 +29,7 @@ object WeatherApi {
     private const val READ_TIMEOUT_MS = 25_000
 
     private val fieldNames = listOf(
-        "cloud_cover", "dewpoint_2m", "precipitation_3h_mm", "precipitation_type",
+        "cloud_cover", "dewpoint_2m", "precipitation_3h_mm", "precipitation_daily_mm", "precipitation_type",
         "pressure_msl", "temperature_2m", "temperature_max_2m", "temperature_min_2m",
         "wind_gust_10m", "wind_u_10m", "wind_v_10m", "wind_speed_10m", "wind_direction_10m"
     )
@@ -162,7 +162,8 @@ object WeatherApi {
                     item.optString("valid_time"),
                     item.optDouble("value"),
                     item.optString("units"),
-                    item.optString("type_name").takeIf { it.isNotBlank() && it != "null" }
+                    item.optString("type_name").takeIf { it.isNotBlank() && it != "null" },
+                    item.optString("date").takeIf { it.isNotBlank() && it != "null" }
                 )
             }
         }.toMap()
