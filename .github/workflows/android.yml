@@ -108,3 +108,5 @@ jobs:
           path: artifact/WeatherApp-0.28.4.apk
           if-no-files-found: error
           retention-days: 14
+
+# Rebuild after the RemoteViews-compatible widget layout update.
