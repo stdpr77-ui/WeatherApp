@@ -676,7 +676,7 @@ private fun WeatherApp() {
                         try {
                             NetworkDiagnostics.logCurrent(context, "перед тестом общего OkHttp")
                             withContext(Dispatchers.IO) {
-                                WeatherApi.diagnosticHttp(coordinates.first, coordinates.second)
+                                WeatherApi.diagnosticHttp(coordinates.first, coordinates.second, selectedCountryCode ?: gpsCountryCode)
                             }
                         } finally {
                             diagnosticRunning = false
