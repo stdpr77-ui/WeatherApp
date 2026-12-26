@@ -61,6 +61,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -159,6 +160,8 @@ private fun WeatherApp() {
         WeatherDiagnostics.add("Геолокация: координаты от $source приняты; широта=$lat, долгота=$lon.")
         selectedCoordinates = lat to lon
         gpsCoordinates = lat to lon
+        prefs.edit().putLong("last_lat_bits", java.lang.Double.doubleToRawLongBits(lat))
+            .putLong("last_lon_bits", java.lang.Double.doubleToRawLongBits(lon)).apply()
     }
 
     suspend fun resolveCoordinates(lat: Double, lon: Double): Pair<String?, String?> = withContext(Dispatchers.IO) {
@@ -370,7 +373,11 @@ private fun WeatherApp() {
         onDispose { NetworkDiagnostics.stop() }
     }
 
-    LaunchedEffect(Unit) { requestPhoneLocation() }
+    LaunchedEffect(Unit) {
+        WeatherRefreshScheduler.ensure(context)
+        WeatherWidgetProvider.updateAll(context)
+        requestPhoneLocation()
+    }
 
     LaunchedEffect(selectedCoordinates, forecastRefreshToken) {
         if (skipNextForecastFetch) { skipNextForecastFetch = false; refreshing = false; return@LaunchedEffect }
@@ -384,6 +391,14 @@ private fun WeatherApp() {
                 return@LaunchedEffect
             }
 
+            if (forecast == null) {
+                val cacheKey = activeFavorite?.let { "favorite:$it" } ?: "gps"
+                WeatherCache.load(context, cacheKey)?.let { cached ->
+                    forecast = cached
+                    if (activeFavorite != null) favoriteForecasts[activeFavorite!!] = cached else gpsForecast = cached
+                    WeatherDiagnostics.add("Показан сохранённый прогноз из локального кэша до сетевого обновления.")
+                }
+            }
             WeatherDiagnostics.add("Запуск загрузки прогноза для стабильных координат: широта=$lat, долгота=$lon")
             NetworkDiagnostics.logCurrent(context, "непосредственно перед запросом прогноза")
             Log.i("WeatherForecast", "Запуск загрузки прогноза: lat=$lat lon=$lon country=${selectedCountryCode ?: "не определена"}")
@@ -424,8 +439,14 @@ private fun WeatherApp() {
                 if (successfulForecast != null) {
                     forecast = successfulForecast
                     val favoriteName = activeFavorite
-                    if (favoriteName != null) favoriteForecasts[favoriteName] = successfulForecast
-                    else if (selectedCoordinates == gpsCoordinates) gpsForecast = successfulForecast
+                    if (favoriteName != null) {
+                        favoriteForecasts[favoriteName] = successfulForecast
+                        WeatherCache.save(context, "favorite:$favoriteName", successfulForecast)
+                    } else if (selectedCoordinates == gpsCoordinates) {
+                        gpsForecast = successfulForecast
+                        WeatherCache.save(context, "gps", successfulForecast)
+                        WeatherWidgetProvider.updateAll(context)
+                    }
                     WeatherDiagnostics.add("ИТОГ: прогноз успешно загружен. Число попыток: $attemptsUsed.")
                     Log.i("WeatherForecast", "Прогноз загружен: fields=${successfulForecast.fields.size}, source=${successfulForecast.source}")
                 } else {
@@ -451,12 +472,16 @@ private fun WeatherApp() {
     LaunchedEffect(favorites) {
         // Заполняем температуры в списке избранного в фоне; активный экран и GPS не переключаем.
         for (place in favorites) {
+            if (favoriteForecasts[place] == null) {
+                WeatherCache.load(context, "favorite:$place")?.let { favoriteForecasts[place] = it }
+            }
             if (favoriteForecasts[place] != null) continue
             try {
                 val coords = geocodePlace(place) ?: continue
                 val country = withTimeoutOrNull(8000L) { resolveCoordinates(coords.latitude, coords.longitude) }?.second
                 val result = WeatherApi.fetch(context, coords.latitude, coords.longitude, country)
                 favoriteForecasts[place] = result
+                WeatherCache.save(context, "favorite:$place", result)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -897,18 +922,47 @@ private fun FavoritesScreen(
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     favorites.forEach { place ->
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Row(Modifier.fillMaxWidth().padding(start = 13.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).clickable { onSelect(place) }.padding(vertical = 5.dp)) {
-                                    Text(place, fontWeight = FontWeight.Medium)
-                                    Text(activeForecasts[place]?.at("temperature_2m")?.let { it.value.toInt().toString() + "°" } ?: "—",
-                                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("Нажмите, чтобы открыть", fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
+                        var swipeOffset by remember(place) { mutableFloatStateOf(0f) }
+                        val density = androidx.compose.ui.platform.LocalDensity.current
+                        Box(Modifier.fillMaxWidth()) {
+                            Row(
+                                Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = { onDelete(place) },
+                                    modifier = Modifier.width(104.dp).height(66.dp),
+                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                ) { Text("Удалить", fontWeight = FontWeight.Bold) }
+                            }
+                            Card(
+                                modifier = Modifier.fillMaxWidth()
+                                    .graphicsLayer { translationX = swipeOffset }
+                                    .pointerInput(place) {
+                                        detectHorizontalDragGestures(
+                                            onHorizontalDrag = { _, amount ->
+                                                val limit = with(density) { 104.dp.toPx() }
+                                                swipeOffset = (swipeOffset + amount).coerceIn(-limit, 0f)
+                                            },
+                                            onDragEnd = {
+                                                val threshold = with(density) { 52.dp.toPx() }
+                                                swipeOffset = if (swipeOffset < -threshold) -with(density) { 104.dp.toPx() } else 0f
+                                            },
+                                            onDragCancel = { swipeOffset = 0f }
+                                        )
+                                    },
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().clickable { onSelect(place) }
+                                        .padding(horizontal = 16.dp, vertical = 11.dp)
+                                ) {
+                                    Text(place, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(
+                                        activeForecasts[place]?.at("temperature_2m")?.let { it.value.toInt().toString() + "°" } ?: "—°",
+                                        fontSize = 32.sp, fontWeight = FontWeight.Light
+                                    )
                                 }
-                                TextButton(onClick = { editingPlace = place; editedName = place }) { Text("Изменить") }
-                                TextButton(onClick = { onDelete(place) }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
                             }
                         }
                     }
