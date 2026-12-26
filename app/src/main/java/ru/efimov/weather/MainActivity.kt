@@ -735,85 +735,191 @@ private fun FavoritesScreen(
     var editedName by remember { mutableStateOf("") }
 
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Text("Избранные населённые пункты", Modifier.padding(top = 6.dp, bottom = 10.dp),
-            fontSize = 21.sp, fontWeight = FontWeight.Bold)
-        OutlinedTextField(
-            value = query, onValueChange = onQueryChange, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, label = { Text("Найти населённый пункт") },
-            placeholder = { Text("Начните вводить название…") },
-            leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) }
-        )
-        Text("Подсказки из базы геокодера появятся автоматически после ввода двух букв.",
-            Modifier.padding(top = 5.dp, bottom = 8.dp), fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
-        if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (results.isNotEmpty()) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column {
-                    results.forEach { place ->
-                        Row(Modifier.fillMaxWidth().clickable { onAdd(place) }.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(place, Modifier.weight(1f))
-                            TextButton(onClick = { onAdd(place) }) { Text("Добавить") }
-                        }
-                    }
-                }
-            }
-        } else if (query.trim().length >= 2 && !searching) {
-            Text("Ничего не найдено. Попробуйте уточнить название.", fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
-        }
         if (activeFavorite != null) {
             val cached = activeForecasts[activeFavorite]
             var dragTotal by remember(activeFavorite) { mutableFloatStateOf(0f) }
-            Column(Modifier.weight(1f).fillMaxWidth().pointerInput(activeFavorite, favorites) {
-                detectHorizontalDragGestures(onHorizontalDrag = { _, amount -> dragTotal += amount }, onDragEnd = {
-                    if (dragTotal < -55f) onSwipe(1) else if (dragTotal > 55f) onSwipe(-1)
-                    dragTotal = 0f
-                }, onDragCancel = { dragTotal = 0f })
-            }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(activeFavorite, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Text(cached?.at("temperature_2m")?.let { it.value.toInt().toString() + "°" } ?: "Загружаем прогноз…", fontSize = 54.sp, fontWeight = FontWeight.Light)
-                Text("Смахните влево или вправо для другого города", fontSize = 12.sp)
-                Text((favorites.indexOf(activeFavorite) + 1).toString() + " из " + favorites.size, fontSize = 11.sp)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { onSelect("") }) { Text("К списку городов") }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${(favorites.indexOf(activeFavorite) + 1).coerceAtLeast(1)} из ${favorites.size}",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f)
+                )
             }
-        }
-        Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Сохранённые места", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Text("${favorites.size}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
-        }
-        if (favorites.isEmpty()) {
-            Text("Пока здесь пусто. Найдите город или населённый пункт выше и добавьте его в избранное.",
-                Modifier.padding(top = 12.dp), fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
-        } else {
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                favorites.forEach { place ->
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Row(Modifier.fillMaxWidth().padding(start = 13.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f).clickable { onSelect(place) }.padding(vertical = 5.dp)) {
-                                Text(place, fontWeight = FontWeight.Medium)
-                                Text(activeForecasts[place]?.at("temperature_2m")?.let { it.value.toInt().toString() + "°" } ?: "—", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Нажмите, чтобы открыть", fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
+            Column(
+                Modifier.weight(1f).fillMaxWidth()
+                    .pointerInput(activeFavorite, favorites) {
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { _, amount -> dragTotal += amount },
+                            onDragEnd = {
+                                if (dragTotal < -55f) onSwipe(1)
+                                else if (dragTotal > 55f) onSwipe(-1)
+                                dragTotal = 0f
+                            },
+                            onDragCancel = { dragTotal = 0f }
+                        )
+                    }
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(activeFavorite, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                CurrentWeatherCard(cached, cached == null, null)
+                SectionCard(title = "Ближайшие осадки") {
+                    val rain = cached?.at("precipitation_3h_mm")
+                    val kind = cached?.at("precipitation_type")?.typeName
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if ((rain?.value ?: 0.0) > 0.0) "🌧" else "☁", fontSize = 30.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                rain?.let { "%.1f".format(it.value) + " мм за 3 часа" }
+                                    ?: if (cached == null) "Загружаем прогноз…" else "Нет данных об осадках",
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                kind ?: "Тип осадков не указан",
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+                SectionCard(title = "Прогноз на ближайшие часы · шаг 3 часа") {
+                    val temperatures = cached?.fields?.get("temperature_2m").orEmpty()
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        temperatures.forEachIndexed { index, point ->
+                            val rain = cached?.at("precipitation_3h_mm", index)?.value ?: 0.0
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(formatForecastTime(point.validTime), fontSize = 12.sp)
+                                Text(if (rain > 0.1) "🌧" else "☁", fontSize = 23.sp)
+                                Text(point.value.toInt().toString() + "°", fontWeight = FontWeight.SemiBold)
+                                Text("%.1f".format(rain) + " мм", fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
                             }
-                            TextButton(onClick = { editingPlace = place; editedName = place }) { Text("Изменить") }
-                            TextButton(onClick = { onDelete(place) }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+                        }
+                        if (temperatures.isEmpty()) {
+                            Text(if (cached == null) "Загружаем прогноз…" else "Нет данных")
+                        }
+                    }
+                }
+                SectionCard(title = "Прогноз по дням · доступный период") {
+                    val temperatures = cached?.fields?.get("temperature_2m").orEmpty()
+                    val days = temperatures.indices.groupBy { temperatures[it].validTime.take(10) }
+                    val dailyRain = cached?.fields?.get("precipitation_daily_mm").orEmpty()
+                        .associateBy { it.date ?: it.validTime.take(10) }
+                    days.entries.forEachIndexed { dayIndex, entry ->
+                        val values = entry.value.map { temperatures[it].value }
+                        val dateKey = temperatures[entry.value.first()].validTime.take(10)
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (dayIndex == 0) "Ближайший период"
+                                else formatForecastDate(temperatures[entry.value.first()].validTime),
+                                Modifier.weight(1f),
+                                fontWeight = if (dayIndex == 0) FontWeight.Bold else FontWeight.Normal
+                            )
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    values.maxOrNull()?.toInt().toString() + "° / " +
+                                        values.minOrNull()?.toInt().toString() + "°",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    dailyRain[dateKey]?.let { "Осадки: %.1f мм".format(it.value) } ?: "Осадки: —",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f)
+                                )
+                            }
+                        }
+                        if (dayIndex != days.size - 1) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+                        }
+                    }
+                    if (days.isEmpty()) Text(if (cached == null) "Загружаем прогноз…" else "Нет данных")
+                }
+                Text(
+                    "Смахните влево или вправо для другого города",
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f)
+                )
+            }
+        } else {
+            Text("Избранные населённые пункты", Modifier.padding(top = 6.dp, bottom = 10.dp),
+                fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = query, onValueChange = onQueryChange, modifier = Modifier.fillMaxWidth(),
+                singleLine = true, label = { Text("Найти населённый пункт") },
+                placeholder = { Text("Начните вводить название…") },
+                leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) }
+            )
+            Text("Подсказки из базы геокодера появятся автоматически после ввода двух букв.",
+                Modifier.padding(top = 5.dp, bottom = 8.dp), fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
+            if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (results.isNotEmpty()) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column {
+                        results.forEach { place ->
+                            Row(Modifier.fillMaxWidth().clickable { onAdd(place) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(place, Modifier.weight(1f))
+                                TextButton(onClick = { onAdd(place) }) { Text("Добавить") }
+                            }
+                        }
+                    }
+                }
+            } else if (query.trim().length >= 2 && !searching) {
+                Text("Ничего не найдено. Попробуйте уточнить название.", fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Сохранённые места", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("${favorites.size}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+            }
+            if (favorites.isEmpty()) {
+                Text("Пока здесь пусто. Найдите город или населённый пункт выше и добавьте его в избранное.",
+                    Modifier.padding(top = 12.dp), fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
+            } else {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    favorites.forEach { place ->
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Row(Modifier.fillMaxWidth().padding(start = 13.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).clickable { onSelect(place) }.padding(vertical = 5.dp)) {
+                                    Text(place, fontWeight = FontWeight.Medium)
+                                    Text(activeForecasts[place]?.at("temperature_2m")?.let { it.value.toInt().toString() + "°" } ?: "—",
+                                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("Нажмите, чтобы открыть", fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
+                                }
+                                TextButton(onClick = { editingPlace = place; editedName = place }) { Text("Изменить") }
+                                TextButton(onClick = { onDelete(place) }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+                            }
                         }
                     }
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(onClick = onUseGps, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.LocationOn, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Вернуться к местоположению телефона")
+            }
+            Spacer(Modifier.height(12.dp))
         }
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(onClick = onUseGps, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.LocationOn, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Вернуться к местоположению телефона")
-        }
-        Spacer(Modifier.height(12.dp))
     }
     if (editingPlace != null) {
         AlertDialog(
