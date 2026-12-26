@@ -182,7 +182,7 @@ private fun WeatherApp() {
         }
 
         try {
-            if (!Geocoder.isPresent()) return@withContext null
+            if (!Geocoder.isPresent()) return@withContext null to null
             @Suppress("DEPRECATION")
             val geocoderResults = Geocoder(context, Locale("ru")).getFromLocation(lat, lon, 5)
             val chosen = geocoderResults?.asSequence()?.mapNotNull { a ->
