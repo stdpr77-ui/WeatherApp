@@ -14,6 +14,7 @@ import android.widget.Toast
 import android.util.Log
 import java.util.Locale
 import java.io.IOException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -703,7 +704,7 @@ private fun WeatherApp() {
                             WeatherWidgetProvider.updateAll(context)
                         },
                         valueRange = 0f..200f,
-                        steps = 19
+                        steps = 0
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Белый", fontSize = 11.sp)
