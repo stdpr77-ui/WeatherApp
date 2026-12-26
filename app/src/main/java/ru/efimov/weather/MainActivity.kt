@@ -682,6 +682,18 @@ private fun WeatherApp() {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Оформление", fontWeight = FontWeight.SemiBold)
+                    Text("Фоновое местоположение", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                    Text(
+                        "Чтобы виджет сам переключался на другой город, разрешите приложению доступ к местоположению «Всегда». Проверка выполняется примерно раз в час одним коротким запросом, без постоянного отслеживания.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f)
+                    )
+                    TextButton(onClick = {
+                        val intent = android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:${context.packageName}")
+                        )
+                        context.startActivity(intent)
+                    }) { Text("Настроить разрешение") }
                     listOf("system" to "Как в системе", "light" to "Светлая", "dark" to "Тёмная").forEach { option ->
                         Row(Modifier.fillMaxWidth().clickable {
                             themeMode = option.first; prefs.edit().putString("theme_mode", option.first).apply()
