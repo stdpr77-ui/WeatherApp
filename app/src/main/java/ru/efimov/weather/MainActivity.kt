@@ -133,17 +133,17 @@ private fun WeatherApp() {
         prefs.edit().putStringSet("favorite_places", favorites.toSet()).apply()
     }
 
-    // GPS может выдавать новые координаты каждые несколько секунд с колебаниями в несколько метров.
-    // Не считаем такие колебания сменой места и не перезапускаем из-за них сетевой запрос.
+    // GPS может колебаться в радиусе 1 км. В этом случае сохраняем выбранную точку
+    // прогноза и текущий forecast-кэш, не инициируя новый запрос к серверу.
     fun updatePhoneCoordinates(lat: Double, lon: Double, source: String) {
         val previous = selectedCoordinates
         if (previous != null) {
             val distance = FloatArray(1)
             Location.distanceBetween(previous.first, previous.second, lat, lon, distance)
-            if (distance[0] < 100f) {
+            if (distance[0] < 1_000f) {
                 WeatherDiagnostics.add(
-                    "Геолокация: координаты от $source отличаются всего на ${distance[0].toInt()} м; " +
-                        "порог обновления 100 м не достигнут. Текущий запрос не перезапускается."
+                    "Геолокация: координаты от $source отличаются на ${distance[0].toInt()} м; " +
+                        "порог 1000 м не достигнут. Оставляем прежние координаты и используем текущий кэш прогноза."
                 )
                 return
             }
@@ -515,7 +515,15 @@ private fun WeatherApp() {
                     },
                     onRename = { old, new -> saveFavorites(favorites.map { if (it == old) new else it }) },
                     onDelete = { place -> saveFavorites(favorites - place) },
-                    onUseGps = { requestPhoneLocation(); selected = 1 }
+                    onUseGps = {
+                        // Явный возврат к GPS должен переключить даже если телефон рядом с избранным городом.
+                        selectedCoordinates = null
+                        selectedCountryCode = null
+                        prefs.edit().remove("last_country_code").apply()
+                        locationLabel = "Определяем местоположение…"
+                        selected = 1
+                        requestPhoneLocation()
+                    }
                 )
             }
         }
