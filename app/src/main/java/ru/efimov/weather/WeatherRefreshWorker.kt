@@ -13,7 +13,9 @@ import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -160,6 +162,19 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
 
 object WeatherRefreshScheduler {
     private const val UNIQUE_WORK = "weather-hourly-refresh"
+    private const val MANUAL_WORK = "weather-manual-refresh"
+
+    fun refreshNow(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<WeatherRefreshWorker>()
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            MANUAL_WORK, ExistingWorkPolicy.KEEP, request
+        )
+    }
 
     fun ensure(context: Context) {
         val constraints = Constraints.Builder()
