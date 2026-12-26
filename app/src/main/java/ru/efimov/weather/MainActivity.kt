@@ -564,7 +564,6 @@ private fun WeatherApp() {
                         activeFavorite = place
                         locationLabel = place
                         prefs.edit().putString("last_location_label", place).apply()
-                        selected = 1
                         scope.launch {
                             val coords = geocodePlace(place)
                             if (coords != null) {
