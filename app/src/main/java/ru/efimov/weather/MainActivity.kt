@@ -538,6 +538,7 @@ private fun WeatherApp() {
                     },
                     activeFavorite = activeFavorite,
                     activeForecasts = favoriteForecasts,
+                    onCloseDetail = { activeFavorite = null },
                     onSwipe = { delta ->
                         val current = favorites.indexOf(activeFavorite)
                         val next = (current + delta).coerceIn(0, favorites.lastIndex)
@@ -729,6 +730,7 @@ private fun FavoritesScreen(
     onUseGps: () -> Unit,
     activeFavorite: String?,
     activeForecasts: Map<String, WeatherForecast>,
+    onCloseDetail: () -> Unit,
     onSwipe: (Int) -> Unit
 ) {
     var editingPlace by remember { mutableStateOf<String?>(null) }
@@ -742,7 +744,7 @@ private fun FavoritesScreen(
                 Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = { onSelect("") }) { Text("К списку городов") }
+                TextButton(onClick = onCloseDetail) { Text("К списку городов") }
                 Spacer(Modifier.weight(1f))
                 Text(
                     "${(favorites.indexOf(activeFavorite) + 1).coerceAtLeast(1)} из ${favorites.size}",
