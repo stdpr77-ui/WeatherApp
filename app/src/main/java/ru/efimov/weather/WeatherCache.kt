@@ -31,7 +31,8 @@ object WeatherCache {
             .edit().putString(key, root.toString()).apply()
     }
 
-    fun load(context: Context, key: String): WeatherForecast? = try {
+    fun load(context: Context, key: String): WeatherForecast? {
+        return try {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)
             ?: return null
         val root = JSONObject(raw)
@@ -53,5 +54,6 @@ object WeatherCache {
             }
         }
         WeatherForecast(root.optString("generatedAt"), root.optString("cycle"), fields, root.optString("source"))
-    } catch (_: Exception) { null }
+        } catch (_: Exception) { null }
+    }
 }
