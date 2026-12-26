@@ -155,9 +155,9 @@ object WeatherApi {
             WeatherDiagnostics.add("ОШИБКА JSON: ${e.javaClass.simpleName}: ${e.message}")
             throw e
         }
-        val source = root.getJSONObject("fields")
+        val fieldsObject = root.getJSONObject("fields")
         val fields = fieldNames.mapNotNull { name ->
-            val array = source.optJSONArray(name) ?: return@mapNotNull null
+            val array = fieldsObject.optJSONArray(name) ?: return@mapNotNull null
             name to (0 until array.length()).mapNotNull inner@{ i ->
                 val item = array.optJSONObject(i) ?: return@inner null
                 if (item.isNull("value")) return@inner null
@@ -173,8 +173,8 @@ object WeatherApi {
         Log.i(TAG, "Forecast parsed successfully; fields=${fields.size}")
         WeatherDiagnostics.add("JSON успешно разобран. Получено погодных параметров: ${fields.size}. Прогноз готов.")
         val meta = root.optJSONObject("meta")
-        val source = sequenceOf(root.optString("source"), root.optString("forecast_source"), root.optString("model"), meta?.optString("source").orEmpty(), meta?.optString("forecast_source").orEmpty(), meta?.optString("model").orEmpty()).firstOrNull { it.isNotBlank() && it != "null" }.orEmpty()
-        return WeatherForecast(root.optString("generated_at"), root.optString("forecast_cycle"), fields, source)
+        val forecastSource = sequenceOf(root.optString("source"), root.optString("forecast_source"), root.optString("model"), meta?.optString("source").orEmpty(), meta?.optString("forecast_source").orEmpty(), meta?.optString("model").orEmpty()).firstOrNull { it.isNotBlank() && it != "null" }.orEmpty()
+        return WeatherForecast(root.optString("generated_at"), root.optString("forecast_cycle"), fields, forecastSource)
     }
 
     private fun elapsedMs(startedAt: Long): Long =
