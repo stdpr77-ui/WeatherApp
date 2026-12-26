@@ -96,16 +96,31 @@ jobs:
             exit 1
           fi
 
-      - name: Prepare APK with a new filename
+      - name: Read app version
+        id: app_version
+        shell: bash
         run: |
+          set -euo pipefail
+          version_name="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$version_name" ]; then
+            echo "::error::Could not read versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare APK with a versioned filename
+        env:
+          VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
+        run: |
+          set -euo pipefail
           mkdir -p artifact
-          cp app/build/outputs/apk/debug/app-debug.apk artifact/WeatherApp-0.28.4.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "artifact/WeatherApp-${VERSION_NAME}.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: WeatherApp-0.28.4
-          path: artifact/WeatherApp-0.28.4.apk
+          name: WeatherApp-${{ steps.app_version.outputs.version_name }}
+          path: artifact/WeatherApp-${{ steps.app_version.outputs.version_name }}.apk
           if-no-files-found: error
           retention-days: 14
 
