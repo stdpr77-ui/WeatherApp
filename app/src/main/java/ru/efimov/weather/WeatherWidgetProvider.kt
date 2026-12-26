@@ -13,6 +13,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent?) {
         super.onReceive(context, intent)
         if (intent?.action == ACTION_REFRESH) {
+            showRefreshPressed(context)
             WeatherRefreshScheduler.refreshNow(context)
         }
     }
@@ -28,6 +29,30 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
             val component = ComponentName(context, WeatherWidgetProvider::class.java)
             manager.getAppWidgetIds(component).forEach { updateOne(context, manager, it) }
+        }
+
+        private fun showRefreshPressed(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, WeatherWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            val pressed = RemoteViews(context.packageName, R.layout.weather_widget).apply {
+                setInt(R.id.widget_refresh, "setBackgroundColor", 0x554DA3FF)
+                setTextColor(R.id.widget_refresh, 0xFF4DA3FF.toInt())
+            }
+            ids.forEach { manager.partiallyUpdateAppWidget(it, pressed) }
+
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                val normal = RemoteViews(context.packageName, R.layout.weather_widget).apply {
+                    setInt(R.id.widget_refresh, "setBackgroundColor", android.graphics.Color.TRANSPARENT)
+                    val prefs = context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE)
+                    val tone = prefs.getInt("widget_background_tone", 200).coerceIn(0, 200)
+                    setTextColor(
+                        R.id.widget_refresh,
+                        if (tone < 50) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+                    )
+                }
+                ids.forEach { manager.partiallyUpdateAppWidget(it, normal) }
+            }, 650L)
         }
 
         private fun updateOne(context: Context, manager: AppWidgetManager, id: Int) {
