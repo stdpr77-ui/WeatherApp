@@ -111,6 +111,7 @@ private fun WeatherApp() {
     var gpsForecast by remember { mutableStateOf<WeatherForecast?>(null) }
     var gpsLocationLabel by remember { mutableStateOf(prefs.getString("last_location_label", null) ?: "Моё местоположение") }
     var activeFavorite by remember { mutableStateOf<String?>(null) }
+    var skipNextForecastFetch by remember { mutableStateOf(false) }
     val favoriteForecasts = remember { mutableStateMapOf<String, WeatherForecast>() }
     var forecastRefreshToken by remember { mutableIntStateOf(0) }
     var forecast by remember { mutableStateOf<WeatherForecast?>(null) }
@@ -372,6 +373,7 @@ private fun WeatherApp() {
     LaunchedEffect(Unit) { requestPhoneLocation() }
 
     LaunchedEffect(selectedCoordinates, forecastRefreshToken) {
+        if (skipNextForecastFetch) { skipNextForecastFetch = false; refreshing = false; return@LaunchedEffect }
         val coordinates = selectedCoordinates
         if (coordinates != null) {
             val (lat, lon) = coordinates
@@ -471,6 +473,7 @@ private fun WeatherApp() {
                             activeFavorite = null
                             if (gpsCoordinates != null) {
                                 selectedCoordinates = gpsCoordinates
+                                skipNextForecastFetch = true
                                 forecast = gpsForecast
                                 locationLabel = gpsLocationLabel
                                 selectedCountryCode = null
@@ -530,6 +533,7 @@ private fun WeatherApp() {
                                     val resolved = withTimeoutOrNull(8000L) { resolveCoordinates(coords.latitude, coords.longitude) }
                                     selectedCountryCode = resolved?.second?.uppercase(Locale.ROOT)
                                     selectedCoordinates = coords.latitude to coords.longitude
+                                    if (favoriteForecasts[place] != null) skipNextForecastFetch = true
                                     forecast = favoriteForecasts[place]
                                     forecastRefreshToken++
                                 }
@@ -552,6 +556,7 @@ private fun WeatherApp() {
                                 selectedCountryCode = resolved?.second?.uppercase(Locale.ROOT)
                                 prefs.edit().putString("last_country_code", selectedCountryCode).apply()
                                 selectedCoordinates = coords.latitude to coords.longitude
+                                if (favoriteForecasts[place] != null) skipNextForecastFetch = true
                                 forecast = favoriteForecasts[place]
                                 forecastRefreshToken++
                                 forecastError = null
