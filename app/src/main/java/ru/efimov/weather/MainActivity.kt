@@ -903,7 +903,7 @@ private fun FavoritesScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(formatForecastTime(point.validTime), fontSize = 12.sp)
                                 Text(if (rain > 0.1) "🌧" else "☁", fontSize = 23.sp)
-                                Text(point.value.toInt().toString() + "°", fontWeight = FontWeight.SemiBold)
+                                Text(point.value.roundToInt().toString() + "°", fontWeight = FontWeight.SemiBold)
                                 Text("%.1f".format(rain) + " мм", fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
                             }
@@ -933,8 +933,8 @@ private fun FavoritesScreen(
                             )
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    values.maxOrNull()?.toInt().toString() + "° / " +
-                                        values.minOrNull()?.toInt().toString() + "°",
+                                    values.maxOrNull()?.roundToInt().toString() + "° / " +
+                                        values.minOrNull()?.roundToInt().toString() + "°",
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
@@ -1175,7 +1175,7 @@ private fun HomeScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(formatForecastTime(point.validTime), fontSize = 12.sp)
                                 Text(if (rain > 0.1) "🌧" else "☁", fontSize = 23.sp)
-                                Text(point.value.toInt().toString() + "°", fontWeight = FontWeight.SemiBold)
+                                Text(point.value.roundToInt().toString() + "°", fontWeight = FontWeight.SemiBold)
                                 Text("%.1f".format(rain) + " мм", fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
                             }
@@ -1196,7 +1196,7 @@ private fun HomeScreen(
                             Text(if (dayIndex == 0) "Ближайший период" else formatForecastDate(points[entry.value.first()].validTime),
                                 Modifier.weight(1f), fontWeight = if (dayIndex == 0) FontWeight.Bold else FontWeight.Normal)
                             Column(horizontalAlignment = Alignment.End) {
-                                Text(values.maxOrNull()?.toInt().toString() + "° / " + values.minOrNull()?.toInt().toString() + "°",
+                                Text(values.maxOrNull()?.roundToInt().toString() + "° / " + values.minOrNull()?.roundToInt().toString() + "°",
                                     fontWeight = FontWeight.SemiBold)
                                 Text(
                                     dailyRain?.let { "Осадки: %.1f мм".format(it.value) } ?: "Осадки: —",
@@ -1240,7 +1240,7 @@ private fun CurrentWeatherCard(forecast: WeatherForecast?, loading: Boolean, err
     val directionLabel = direction?.let { windDirectionName(it.value) } ?: "—"
     SectionCard {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(temp?.let { it.value.toInt().toString() + "°" } ?: "—°", fontSize = 58.sp, fontWeight = FontWeight.Light)
+            Text(temp?.let { it.value.roundToInt().toString() + "°" } ?: "—°", fontSize = 58.sp, fontWeight = FontWeight.Light)
             Icon(Icons.Default.Cloud, null, tint = SkyBlue, modifier = Modifier.size(38.dp))
             Text(when {
                 loading -> "Загрузка…"
