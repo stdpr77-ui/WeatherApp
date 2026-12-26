@@ -356,7 +356,7 @@ private fun WeatherApp() {
 
     LaunchedEffect(Unit) { requestPhoneLocation() }
 
-    LaunchedEffect(selectedCoordinates, selectedCountryCode, forecastRefreshToken) {
+    LaunchedEffect(selectedCoordinates, forecastRefreshToken) {
         val coordinates = selectedCoordinates
         if (coordinates != null) {
             val (lat, lon) = coordinates
@@ -489,8 +489,6 @@ private fun WeatherApp() {
                     onSelect = { place ->
                         locationLabel = place
                         prefs.edit().putString("last_location_label", place).apply()
-                        selectedCountryCode = null
-                        prefs.edit().remove("last_country_code").apply()
                         selected = 1
                         scope.launch {
                             val coords = geocodePlace(place)
