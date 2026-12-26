@@ -102,7 +102,8 @@ private fun WeatherApp() {
     val scope = rememberCoroutineScope()
     var selected by remember { mutableIntStateOf(1) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
-    var locationLabel by remember { mutableStateOf("Определяем местоположение…") }
+    var locationLabel by remember { mutableStateOf(prefs.getString("last_location_label", null) ?: "Определяем местоположение…") }
+    var selectedCountryCode by remember { mutableStateOf(prefs.getString("last_country_code", null)) }
     var selectedCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var forecast by remember { mutableStateOf<WeatherForecast?>(null) }
     var forecastLoading by remember { mutableStateOf(false) }
@@ -150,7 +151,7 @@ private fun WeatherApp() {
         selectedCoordinates = lat to lon
     }
 
-    suspend fun resolveCoordinates(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
+    suspend fun resolveCoordinates(lat: Double, lon: Double): Pair<String?, String?> = withContext(Dispatchers.IO) {
         // OpenStreetMap обычно знает район/микрорайон точнее системного Android Geocoder.
         try {
             val url = java.net.URL(
@@ -175,7 +176,7 @@ private fun WeatherApp() {
                 // Показываем полное название: конкретный населённый пункт/район
                 // и административную территорию, если оба значения доступны.
                 val result = listOfNotNull(district, city).distinct().joinToString(", ").takeIf { it.isNotBlank() }
-                if (result != null) return@withContext result
+                if (result != null) return@withContext result to address.optString("country_code").takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
             }
         } catch (_: Exception) {
         }
@@ -189,9 +190,9 @@ private fun WeatherApp() {
                 val city = cleanPlaceName(a.locality) ?: cleanPlaceName(a.adminArea)
                 listOfNotNull(district, city).distinct().joinToString(", ").takeIf { it.isNotBlank() }
             }?.firstOrNull()
-            chosen
+            chosen to geocoderResults?.firstOrNull()?.countryCode
         } catch (_: Exception) {
-            null
+            null to null
         }
     }
 
@@ -304,11 +305,13 @@ private fun WeatherApp() {
                 // Сначала запускаем прогноз; определение названия места не должно задерживать API.
                 updatePhoneCoordinates(bestLocation.latitude, bestLocation.longitude, "актуальный ${bestLocation.provider}")
                 forecastError = null
-                val name = withTimeoutOrNull(8000L) {
+                val resolved = withTimeoutOrNull(8000L) {
                     resolveCoordinates(bestLocation.latitude, bestLocation.longitude)
                 }
-                val cleanedName = cleanPlaceName(name)
+                val cleanedName = cleanPlaceName(resolved?.first)
+                resolved?.second?.let { code -> selectedCountryCode = code; prefs.edit().putString("last_country_code", code).apply() }
                 locationLabel = cleanedName ?: "Моё местоположение"
+                prefs.edit().putString("last_location_label", locationLabel).apply()
                 Log.i("WeatherLocation", "Определение названия завершено: ${locationLabel}")
             } else {
                 locationLabel = "Моё местоположение"
@@ -365,7 +368,7 @@ private fun WeatherApp() {
 
             WeatherDiagnostics.add("Запуск загрузки прогноза для стабильных координат: широта=$lat, долгота=$lon")
             NetworkDiagnostics.logCurrent(context, "непосредственно перед запросом прогноза")
-            Log.i("WeatherForecast", "Запуск загрузки прогноза через общий OkHttp: lat=$lat lon=$lon")
+            Log.i("WeatherForecast", "Запуск загрузки прогноза: lat=$lat lon=$lon country=${selectedCountryCode ?: "не определена"}")
             forecastLoading = true
             forecastError = null
             try {
@@ -376,7 +379,7 @@ private fun WeatherApp() {
                     attemptsUsed = attempt
                     try {
                         WeatherDiagnostics.add("Попытка загрузки прогноза: $attempt из 3.")
-                        loaded = WeatherApi.fetch(context, lat, lon)
+                        loaded = WeatherApi.fetch(context, lat, lon, selectedCountryCode)
                         lastError = null
                         break
                     } catch (e: IOException) {
@@ -403,7 +406,7 @@ private fun WeatherApp() {
                 if (successfulForecast != null) {
                     forecast = successfulForecast
                     WeatherDiagnostics.add("ИТОГ: прогноз успешно загружен. Число попыток: $attemptsUsed.")
-                    Log.i("WeatherForecast", "Прогноз загружен через OkHttp: fields=${successfulForecast.fields.size}")
+                    Log.i("WeatherForecast", "Прогноз загружен: fields=${successfulForecast.fields.size}, source=${successfulForecast.source}")
                 } else {
                     val e = lastError ?: IOException("Не удалось загрузить прогноз")
                     forecastError = e.message ?: "Не удалось загрузить прогноз"
@@ -466,7 +469,7 @@ private fun WeatherApp() {
                     forecastLoading = forecastLoading,
                     forecastError = forecastError
                 )
-                0 -> GraphsScreen(Modifier.padding(padding))
+                0 -> GraphsScreen(Modifier.padding(padding), forecast)
                 else -> FavoritesScreen(
                     modifier = Modifier.padding(padding),
                     query = favoriteSearch,
@@ -481,6 +484,9 @@ private fun WeatherApp() {
                     },
                     onSelect = { place ->
                         locationLabel = place
+                        prefs.edit().putString("last_location_label", place).apply()
+                        selectedCountryCode = null
+                        prefs.edit().remove("last_country_code").apply()
                         selected = 1
                         scope.launch {
                             val coords = geocodePlace(place)
@@ -864,25 +870,35 @@ private fun CurrentWeatherCard(forecast: WeatherForecast?, loading: Boolean, err
     val pressure = forecast?.at("pressure_msl")
     val cloud = forecast?.at("cloud_cover")
     val dew = forecast?.at("dewpoint_2m")
+    val humidity = forecast?.at("humidity_percent")
+    val gust = forecast?.at("wind_gust_10m")
+    val sourceLabel = when {
+        forecast?.source?.contains("icon", true) == true && forecast.source.contains("ecmwf", true) -> "ICON-RU + ECMWF"
+        forecast?.source?.contains("ecmwf", true) == true -> "ECMWF"
+        forecast?.source?.contains("icon", true) == true -> "ICON-RU"
+        else -> "Прогноз"
+    }
+    val directionLabel = direction?.let { windDirectionName(it.value) } ?: "—"
     SectionCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Metric("Облачность", cloud?.let { it.value.toInt().toString() + " %" } ?: "—")
-                Metric("Точка росы", dew?.let { it.value.toInt().toString() + " °C" } ?: "—")
-                Metric("Ветер", wind?.let { "%.1f".format(it.value) + " м/с" } ?: "—")
-                Metric("Направление", direction?.let { it.value.toInt().toString() + "°" } ?: "—")
-                Metric("Давление", pressure?.let { it.value.toInt().toString() + " гПа" } ?: "—")
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(temp?.let { it.value.toInt().toString() + "°" } ?: "—°", fontSize = 54.sp, fontWeight = FontWeight.Light)
-                Icon(Icons.Default.Cloud, null, tint = SkyBlue, modifier = Modifier.size(42.dp))
-                Text(when {
-                    loading -> "Загрузка…"
-                    error != null -> "Ошибка прогноза"
-                    temp != null -> "Прогноз ICON-RU"
-                    else -> "Нет данных"
-                }, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(temp?.let { it.value.toInt().toString() + "°" } ?: "—°", fontSize = 58.sp, fontWeight = FontWeight.Light)
+            Icon(Icons.Default.Cloud, null, tint = SkyBlue, modifier = Modifier.size(38.dp))
+            Text(when {
+                loading -> "Загрузка…"
+                error != null -> "Ошибка прогноза"
+                temp != null -> sourceLabel
+                else -> "Нет данных"
+            }, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Metric("Облачность", cloud?.let { it.value.toInt().toString() + " %" } ?: "—")
+            Metric("Влажность", humidity?.let { it.value.toInt().toString() + " %" } ?: "—")
+            Metric("Точка росы", dew?.let { it.value.toInt().toString() + " °C" } ?: "—")
+            Metric("Ветер", wind?.let { "%.1f".format(it.value) + " м/с" } ?: "—")
+            Metric("Направление", directionLabel)
+            Metric("Порывы", gust?.let { "%.1f".format(it.value) + " м/с" } ?: "—")
+            Metric("Давление", pressure?.let { it.value.toInt().toString() + " гПа" } ?: "—")
         }
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
@@ -921,29 +937,35 @@ private fun SectionCard(title: String? = null, content: @Composable ColumnScope.
     }
 }
 
+private fun windDirectionName(degrees: Double): String {
+    val names = listOf("С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ")
+    val normalized = ((degrees % 360.0) + 360.0) % 360.0
+    return names[((normalized + 22.5) / 45.0).toInt() % 8]
+}
+
 @Composable
-private fun GraphsScreen(modifier: Modifier = Modifier) {
+private fun GraphsScreen(modifier: Modifier = Modifier, forecast: WeatherForecast?) {
     Column(modifier.fillMaxSize()) {
         Text("Графики", Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 12.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            GraphCard("Температура, °C", Color(0xFFD95B55), Color(0xFF5598C8), "Максимум / минимум")
-            GraphCard("Осадки, мм/12ч", SkyBlue, null, "Количество осадков")
-            GraphCard("Ветер и порывы, м/с", Color(0xFF5598C8), Color(0xFF77AFC9), "Скорость / порывы")
-            GraphCard("Давление, мм рт.ст.", Color(0xFF63A879), null, "Атмосферное давление")
-            GraphCard("Влажность воздуха, %", Color(0xFF5598C8), null,
-                "Реальные данные появятся после подключения источника прогноза", showLine = false)
-            Text("Графики будут построены по проверенным данным ICON-RU после подключения источника.",
+            GraphCard("Температура, °C", forecast?.fields?.get("temperature_2m").orEmpty(), Color(0xFFD95B55), "Температура воздуха")
+            GraphCard("Осадки, мм", forecast?.fields?.get("precipitation_3h_mm").orEmpty(), SkyBlue, "Осадки за 3 часа")
+            GraphCard("Ветер, м/с", forecast?.fields?.get("wind_speed_10m").orEmpty(), Color(0xFF5598C8), "Скорость ветра")
+            GraphCard("Давление, гПа", forecast?.fields?.get("pressure_msl").orEmpty(), Color(0xFF63A879), "Давление на уровне моря")
+            GraphCard("Влажность воздуха, %", forecast?.fields?.get("humidity_percent").orEmpty(), Color(0xFF5598C8), "Относительная влажность")
+            if (forecast == null) Text("Графики появятся после загрузки прогноза.",
                 Modifier.padding(6.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
         }
     }
 }
 
 @Composable
-private fun GraphCard(title: String, first: Color, second: Color?, subtitle: String, showLine: Boolean = false) {
+private fun GraphCard(title: String, points: List<WeatherPoint>, lineColor: Color, subtitle: String) {
     SectionCard(title) {
-        Text("Данные пока не загружены", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
-        Canvas(Modifier.fillMaxWidth().height(100.dp)) {
+        Text(if (points.isEmpty()) "Нет данных" else "${points.size} значений · ${formatForecastDate(points.first().validTime)} — ${formatForecastDate(points.last().validTime)}",
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+        Canvas(Modifier.fillMaxWidth().height(112.dp)) {
             val left = 12f
             val right = size.width - 12f
             val top = 12f
@@ -952,24 +974,25 @@ private fun GraphCard(title: String, first: Color, second: Color?, subtitle: Str
                 val y = top + (bottom - top) * i / 3
                 drawLine(Color.LightGray.copy(alpha = .55f), Offset(left, y), Offset(right, y), 1f)
             }
-            if (showLine) {
-                val points = listOf(.68f, .43f, .58f, .27f, .38f, .18f)
+            if (points.size >= 2) {
+                val values = points.map { it.value }
+                val minValue = values.minOrNull() ?: 0.0
+                val maxValue = values.maxOrNull() ?: 1.0
+                val range = (maxValue - minValue).takeIf { it > 0.0001 } ?: 1.0
                 val path = Path()
-                points.forEachIndexed { i, v ->
-                    val p = Offset(left + (right-left)*i/(points.size-1), top+(bottom-top)*v)
-                    if (i == 0) path.moveTo(p.x,p.y) else path.lineTo(p.x,p.y)
+                values.forEachIndexed { i, value ->
+                    val x = left + (right - left) * i / (values.size - 1)
+                    val y = bottom - ((value - minValue) / range).toFloat() * (bottom - top)
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
-                drawPath(path, first, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
-                second?.let {
-                    val p2 = Path()
-                    points.reversed().forEachIndexed { i, v ->
-                        val p = Offset(left + (right-left)*i/(points.size-1), top+(bottom-top)*(1f-v))
-                        if (i == 0) p2.moveTo(p.x,p.y) else p2.lineTo(p.x,p.y)
-                    }
-                    drawPath(p2, it, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
-                }
+                drawPath(path, lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
             }
         }
-        Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+        if (points.isNotEmpty()) {
+            val first = points.first().value
+            val last = points.last().value
+            Text("$subtitle · ${"%.1f".format(first)} → ${"%.1f".format(last)} ${points.first().units}",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
+        } else Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
     }
 }

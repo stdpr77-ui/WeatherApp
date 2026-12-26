@@ -17,7 +17,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 data class WeatherPoint(val validTime: String, val value: Double, val units: String, val typeName: String? = null, val date: String? = null)
-data class WeatherForecast(val generatedAt: String, val cycle: String, val fields: Map<String, List<WeatherPoint>>) {
+data class WeatherForecast(val generatedAt: String, val cycle: String, val fields: Map<String, List<WeatherPoint>>, val source: String = "") {
     fun at(name: String, index: Int = 0): WeatherPoint? = fields[name]?.getOrNull(index)
 }
 
@@ -29,13 +29,16 @@ object WeatherApi {
     private const val READ_TIMEOUT_MS = 25_000
 
     private val fieldNames = listOf(
-        "cloud_cover", "dewpoint_2m", "precipitation_3h_mm", "precipitation_daily_mm", "precipitation_type",
+        "cloud_cover", "dewpoint_2m", "humidity_percent", "precipitation_interval_mm", "precipitation_3h_mm", "precipitation_daily_mm", "precipitation_type",
         "pressure_msl", "temperature_2m", "temperature_max_2m", "temperature_min_2m",
         "wind_gust_10m", "wind_u_10m", "wind_v_10m", "wind_speed_10m", "wind_direction_10m"
     )
 
-    private fun forecastUrl(lat: Double, lon: Double): URL =
-        URL("$API_BASE/forecast?lat=$lat&lon=$lon")
+    private fun forecastUrl(lat: Double, lon: Double, country: String?): URL {
+        val countryQuery = country?.takeIf { it.matches(Regex("[A-Za-z]{2}")) }
+            ?.let { "&country=${java.net.URLEncoder.encode(it.uppercase(Locale.ROOT), "UTF-8")}" }.orEmpty()
+        return URL("$API_BASE/forecast?lat=$lat&lon=$lon$countryQuery")
+    }
 
     private fun openConnection(url: URL): HttpsURLConnection =
         (url.openConnection() as HttpsURLConnection).apply {
@@ -56,9 +59,9 @@ object WeatherApi {
         val elapsedMs: Long
     )
 
-    private fun executeRequest(lat: Double, lon: Double, activeConnection: AtomicReference<HttpsURLConnection?>? = null): HttpResult {
+    private fun executeRequest(lat: Double, lon: Double, country: String?, activeConnection: AtomicReference<HttpsURLConnection?>? = null): HttpResult {
         val startedAt = System.nanoTime()
-        val url = forecastUrl(lat, lon)
+        val url = forecastUrl(lat, lon, country)
         WeatherDiagnostics.add("HttpsURLConnection: запрос начат: $url")
         try {
             val addresses = InetAddress.getAllByName(url.host)
@@ -110,11 +113,11 @@ object WeatherApi {
     }
 
     // Диагностический GET использует тот же встроенный Android HTTPS-клиент, что и рабочий запрос.
-    fun diagnosticHttp(lat: Double, lon: Double) {
+    fun diagnosticHttp(lat: Double, lon: Double, country: String? = null) {
         val startedAt = System.nanoTime()
         WeatherDiagnostics.add("ДИАГНОСТИКА HTTPS: один GET через HttpsURLConnection; системная проверка TLS-сертификата включена.")
         try {
-            val result = executeRequest(lat, lon)
+            val result = executeRequest(lat, lon, country)
             WeatherDiagnostics.add("ДИАГНОСТИКА HTTPS: успешно; HTTP ${result.code}; cipherSuite=${result.cipherSuite ?: "не определён"}; сертификатов=${result.serverCertificates}; время=${elapsedMs(startedAt)} мс.")
         } catch (e: Exception) {
             WeatherDiagnostics.add("ДИАГНОСТИКА HTTPS: ошибка: ${e.javaClass.name}: ${e.message ?: "без сообщения"}.")
@@ -122,7 +125,7 @@ object WeatherApi {
     }
 
     @Suppress("UNUSED_PARAMETER")
-    suspend fun fetch(context: Context, lat: Double, lon: Double): WeatherForecast {
+    suspend fun fetch(context: Context, lat: Double, lon: Double, country: String? = null): WeatherForecast {
         val startedAt = System.nanoTime()
         val activeConnection = AtomicReference<HttpsURLConnection?>(null)
         val worker = AtomicReference<Thread?>(null)
@@ -130,7 +133,7 @@ object WeatherApi {
         val body = suspendCancellableCoroutine<String> { continuation ->
             val thread = Thread({
                 try {
-                    val result = executeRequest(lat, lon, activeConnection)
+                    val result = executeRequest(lat, lon, country, activeConnection)
                     if (continuation.isActive) continuation.resume(result.body)
                 } catch (e: Exception) {
                     if (continuation.isActive) continuation.resumeWithException(e)
@@ -169,7 +172,9 @@ object WeatherApi {
         }.toMap()
         Log.i(TAG, "Forecast parsed successfully; fields=${fields.size}")
         WeatherDiagnostics.add("JSON успешно разобран. Получено погодных параметров: ${fields.size}. Прогноз готов.")
-        return WeatherForecast(root.optString("generated_at"), root.optString("forecast_cycle"), fields)
+        val meta = root.optJSONObject("meta")
+        val source = sequenceOf(root.optString("source"), root.optString("forecast_source"), root.optString("model"), meta?.optString("source").orEmpty(), meta?.optString("forecast_source").orEmpty(), meta?.optString("model").orEmpty()).firstOrNull { it.isNotBlank() && it != "null" }.orEmpty()
+        return WeatherForecast(root.optString("generated_at"), root.optString("forecast_cycle"), fields, source)
     }
 
     private fun elapsedMs(startedAt: Long): Long =
