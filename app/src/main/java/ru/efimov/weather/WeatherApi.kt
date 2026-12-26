@@ -127,13 +127,17 @@ object WeatherApi {
     @Suppress("UNUSED_PARAMETER")
     suspend fun fetch(context: Context, lat: Double, lon: Double, country: String? = null): WeatherForecast {
         val startedAt = System.nanoTime()
+        val effectiveCountry = country?.takeIf { it.matches(Regex("[A-Za-z]{2}")) }
+            ?: context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE)
+                .getString("last_gps_country_code", null)
+        WeatherDiagnostics.add("Параметр страны для запроса: ${effectiveCountry ?: "не определён"}")
         val activeConnection = AtomicReference<HttpsURLConnection?>(null)
         val worker = AtomicReference<Thread?>(null)
         WeatherDiagnostics.add("ЗАПРОС ПРОГНОЗА: HttpsURLConnection; системный TLS Android; без OkHttp.")
         val body = suspendCancellableCoroutine<String> { continuation ->
             val thread = Thread({
                 try {
-                    val result = executeRequest(lat, lon, country, activeConnection)
+                    val result = executeRequest(lat, lon, effectiveCountry, activeConnection)
                     if (continuation.isActive) continuation.resume(result.body)
                 } catch (e: Exception) {
                     if (continuation.isActive) continuation.resumeWithException(e)
