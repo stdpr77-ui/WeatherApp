@@ -108,7 +108,8 @@ private fun WeatherApp() {
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
     var widgetTone by remember { mutableIntStateOf(prefs.getInt("widget_background_tone", 200).coerceIn(0, 200)) }
     var locationLabel by remember { mutableStateOf(prefs.getString("last_location_label", null) ?: "Определяем местоположение…") }
-    var selectedCountryCode by remember { mutableStateOf(prefs.getString("last_country_code", null)) }
+    var gpsCountryCode by remember { mutableStateOf(prefs.getString("last_gps_country_code", null)) }
+    var selectedCountryCode by remember { mutableStateOf(gpsCountryCode ?: prefs.getString("last_country_code", null)) }
     var selectedCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var gpsCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var gpsForecast by remember { mutableStateOf<WeatherForecast?>(null) }
@@ -324,7 +325,9 @@ private fun WeatherApp() {
                     resolveCoordinates(bestLocation.latitude, bestLocation.longitude)
                 }
                 val cleanedName = cleanPlaceName(resolved?.first)
-                resolved?.second?.uppercase(Locale.ROOT)?.let { code ->
+                resolved?.second?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("[A-Z]{2}")) }?.let { code ->
+                    gpsCountryCode = code
+                    prefs.edit().putString("last_gps_country_code", code).apply()
                     if (code != selectedCountryCode) {
                         selectedCountryCode = code
                         prefs.edit().putString("last_country_code", code).apply()
@@ -418,9 +421,13 @@ private fun WeatherApp() {
                         lastError = null
                         break
                     } catch (e: IOException) {
-                        // Ошибки DNS/TCP/TLS/HTTP повторяем ограниченно. Таймаут одного
-                        // вызова ограничен самим OkHttp-клиентом (25 секунд).
+                        // HTTP 4xx — ошибка параметров/запроса; повтор с теми же данными бесполезен.
                         lastError = e
+                        if (e.message?.startsWith("HTTP 4") == true) {
+                            WeatherDiagnostics.add("ПОВТОР НЕ ВЫПОЛНЯЕТСЯ: сервер вернул клиентскую ошибку ${e.message}.")
+                            break
+                        }
+                        // Сетевые ошибки и временные HTTP-ошибки повторяем ограниченно.
                         if (attempt == 3) break
                         val waitMs = 1_500L * attempt
                         WeatherDiagnostics.add("СЕТЕВАЯ ОШИБКА: ${e.javaClass.simpleName}: ${e.message ?: "без сообщения"}. Повтор через ${waitMs} мс; попытка $attempt из 3.")
@@ -520,7 +527,7 @@ private fun WeatherApp() {
                                 skipNextForecastFetch = true
                                 forecast = gpsForecast
                                 locationLabel = gpsLocationLabel
-                                selectedCountryCode = null
+                                selectedCountryCode = gpsCountryCode ?: prefs.getString("last_gps_country_code", null)
                                 forecastError = null
                                 selected = 1
                             } else { selected = 1; requestPhoneLocation() }
@@ -617,8 +624,7 @@ private fun WeatherApp() {
                         // Явный возврат к GPS должен переключить даже если телефон рядом с избранным городом.
                         activeFavorite = null
                         selectedCoordinates = null
-                        selectedCountryCode = null
-                        prefs.edit().remove("last_country_code").apply()
+                        selectedCountryCode = gpsCountryCode ?: prefs.getString("last_gps_country_code", null)
                         locationLabel = "Определяем местоположение…"
                         selected = 1
                         requestPhoneLocation()
@@ -644,7 +650,7 @@ private fun WeatherApp() {
                         NetworkDiagnostics.logCurrent(context, "перед диагностическим запросом OkHttp")
                         WeatherDiagnostics.add("ДИАГНОСТИКА: повторяем реальный запрос прогноза через тот же OkHttp-клиент.")
                         try {
-                            val result = WeatherApi.fetch(context, coordinates.first, coordinates.second)
+                            val result = WeatherApi.fetch(context, coordinates.first, coordinates.second, selectedCountryCode ?: gpsCountryCode)
                             forecast = result
                             WeatherDiagnostics.add("ДИАГНОСТИКА: прогноз успешно получен через OkHttp.")
                         } catch (e: Exception) {
