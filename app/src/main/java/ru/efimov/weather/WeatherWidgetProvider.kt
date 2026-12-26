@@ -26,6 +26,26 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             val prefs = context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE)
             val forecast = WeatherCache.load(context, "gps")
             val place = prefs.getString("last_location_label", "Моё местоположение") ?: "Моё местоположение"
+            val widgetTone = prefs.getInt("widget_background_tone", 200).coerceIn(0, 200)
+            val backgroundColor = when {
+                widgetTone <= 100 -> android.graphics.Color.argb(
+                    (255 * (100 - widgetTone) / 100f).roundToInt(), 255, 255, 255
+                )
+                else -> android.graphics.Color.argb(
+                    (255 * (widgetTone - 100) / 100f).roundToInt(), 0, 0, 0
+                )
+            }
+            val primaryText = if (widgetTone < 50) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            val secondaryText = if (widgetTone < 50) 0xFF424B55.toInt() else 0xFFC8D1DA.toInt()
+            views.setInt(R.id.weather_widget_root, "setBackgroundColor", backgroundColor)
+            views.setTextColor(R.id.widget_location, primaryText)
+            views.setTextColor(R.id.widget_temperature, primaryText)
+            views.setTextColor(R.id.widget_conditions, secondaryText)
+            views.setTextColor(R.id.widget_day_name, secondaryText)
+            views.setTextColor(R.id.widget_day_high, primaryText)
+            views.setTextColor(R.id.widget_day_low, secondaryText)
+            views.setTextColor(R.id.widget_day_rain, if (widgetTone < 50) 0xFF176B91.toInt() else 0xFF8CCBE5.toInt())
+            views.setInt(R.id.widget_divider, "setBackgroundColor", if (widgetTone < 50) 0xFFB7BEC5.toInt() else 0xFF42464D.toInt())
             val temp = forecast?.at("temperature_2m")
             views.setTextViewText(R.id.widget_location, place)
             views.setTextViewText(R.id.widget_temperature, temp?.let { "${it.value.roundToInt()}°" } ?: "—°")
