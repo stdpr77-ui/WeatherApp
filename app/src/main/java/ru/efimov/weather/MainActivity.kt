@@ -953,14 +953,23 @@ private fun FavoritesScreen(
                                     },
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
-                                Column(
+                                Row(
                                     Modifier.fillMaxWidth().clickable { onSelect(place) }
-                                        .padding(horizontal = 16.dp, vertical = 11.dp)
+                                        .padding(horizontal = 16.dp, vertical = 15.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(place, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(
+                                        place,
+                                        modifier = Modifier.weight(1f),
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
                                     Text(
                                         activeForecasts[place]?.at("temperature_2m")?.let { it.value.toInt().toString() + "°" } ?: "—°",
-                                        fontSize = 32.sp, fontWeight = FontWeight.Light
+                                        fontSize = 32.sp,
+                                        fontWeight = FontWeight.Light,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.End
                                     )
                                 }
                             }

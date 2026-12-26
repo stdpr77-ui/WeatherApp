@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
+import kotlin.math.roundToInt
 
 class WeatherWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -27,7 +28,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             val place = prefs.getString("last_location_label", "Моё местоположение") ?: "Моё местоположение"
             val temp = forecast?.at("temperature_2m")
             views.setTextViewText(R.id.widget_location, place)
-            views.setTextViewText(R.id.widget_temperature, temp?.let { "${it.value.toInt()}°" } ?: "—°")
+            views.setTextViewText(R.id.widget_temperature, temp?.let { "${it.value.roundToInt()}°" } ?: "—°")
             val wind = forecast?.at("wind_speed_10m")
             val rain = forecast?.at("precipitation_3h_mm")
             views.setTextViewText(
@@ -35,17 +36,56 @@ class WeatherWidgetProvider : AppWidgetProvider() {
                 if (temp == null) "Откройте приложение для загрузки прогноза"
                 else "Ветер ${wind?.let { "%.1f".format(it.value) } ?: "—"} м/с · Осадки ${rain?.let { "%.1f".format(it.value) } ?: "—"} мм/3 ч"
             )
+
+            views.removeAllViews(R.id.widget_days_container)
             val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
             val dailyRain = forecast?.fields?.get("precipitation_daily_mm").orEmpty()
                 .associateBy { it.date ?: it.validTime.take(10) }
-            val days = temperatures.groupBy { it.validTime.take(10) }.entries.take(4)
-            val summary = days.mapIndexed { index, entry ->
+            val clouds = forecast?.fields?.get("cloud_cover").orEmpty()
+                .groupBy { it.validTime.take(10) }
+                .mapValues { (_, points) -> points.map { it.value }.average() }
+            val precipTypes = forecast?.fields?.get("precipitation_type").orEmpty()
+                .associateBy { it.date ?: it.validTime.take(10) }
+            val days = temperatures.groupBy { it.validTime.take(10) }.entries.take(5)
+
+            days.forEachIndexed { index, entry ->
+                val dayViews = RemoteViews(context.packageName, R.layout.weather_widget_day)
                 val values = entry.value.map { it.value }
+                val high = values.maxOrNull()
+                val low = values.minOrNull()
                 val rainValue = dailyRain[entry.key]?.value
-                val day = if (index == 0) "Сегодня" else formatForecastDate(entry.value.first().validTime)
-                "$day  ${values.maxOrNull()?.toInt() ?: "—"}°/${values.minOrNull()?.toInt() ?: "—"}°  ·  ${rainValue?.let { "%.1f мм".format(it) } ?: "осадки —"}"
-            }.joinToString("\n")
-            views.setTextViewText(R.id.widget_days, summary.ifBlank { "Прогноз на ближайшие дни появится после обновления" })
+                val cloudValue = clouds[entry.key]
+                val precipType = precipTypes[entry.key]?.typeName.orEmpty().lowercase()
+                val icon = when {
+                    (rainValue ?: 0.0) >= 0.1 || precipType.contains("дожд") ->
+                        if (precipType.contains("снег")) "❄️" else "🌧️"
+                    (cloudValue ?: 100.0) <= 25.0 -> "☀️"
+                    (cloudValue ?: 100.0) <= 65.0 -> "⛅"
+                    else -> "☁️"
+                }
+                val dateLabel = if (index == 0) "Сегодня"
+                    else formatForecastDate(entry.value.first().validTime)
+                dayViews.setTextViewText(R.id.widget_day_name, dateLabel)
+                dayViews.setTextViewText(R.id.widget_day_high, high?.let { "${it.roundToInt()}°" } ?: "—°")
+                dayViews.setTextViewText(R.id.widget_day_low, low?.let { "${it.roundToInt()}°" } ?: "—°")
+                dayViews.setTextViewText(R.id.widget_day_icon, icon)
+                dayViews.setTextViewText(
+                    R.id.widget_day_rain,
+                    rainValue?.let { if (it < 0.05) "0 мм" else "%.1f мм".format(it) } ?: "—"
+                )
+                views.addView(R.id.widget_days_container, dayViews)
+            }
+
+            if (days.isEmpty()) {
+                val empty = RemoteViews(context.packageName, R.layout.weather_widget_day)
+                empty.setTextViewText(R.id.widget_day_name, "Прогноз")
+                empty.setTextViewText(R.id.widget_day_high, "—°")
+                empty.setTextViewText(R.id.widget_day_low, "—°")
+                empty.setTextViewText(R.id.widget_day_icon, "☁️")
+                empty.setTextViewText(R.id.widget_day_rain, "ожидается")
+                views.addView(R.id.widget_days_container, empty)
+            }
+
             val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
             if (intent != null) {
                 val pending = PendingIntent.getActivity(
