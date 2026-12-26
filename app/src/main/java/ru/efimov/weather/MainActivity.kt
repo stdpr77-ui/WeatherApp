@@ -40,6 +40,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -105,6 +107,11 @@ private fun WeatherApp() {
     var locationLabel by remember { mutableStateOf(prefs.getString("last_location_label", null) ?: "Определяем местоположение…") }
     var selectedCountryCode by remember { mutableStateOf(prefs.getString("last_country_code", null)) }
     var selectedCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var gpsCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var gpsForecast by remember { mutableStateOf<WeatherForecast?>(null) }
+    var gpsLocationLabel by remember { mutableStateOf(prefs.getString("last_location_label", null) ?: "Моё местоположение") }
+    var activeFavorite by remember { mutableStateOf<String?>(null) }
+    val favoriteForecasts = remember { mutableStateMapOf<String, WeatherForecast>() }
     var forecastRefreshToken by remember { mutableIntStateOf(0) }
     var forecast by remember { mutableStateOf<WeatherForecast?>(null) }
     var forecastLoading by remember { mutableStateOf(false) }
@@ -150,6 +157,7 @@ private fun WeatherApp() {
         }
         WeatherDiagnostics.add("Геолокация: координаты от $source приняты; широта=$lat, долгота=$lon.")
         selectedCoordinates = lat to lon
+        gpsCoordinates = lat to lon
     }
 
     suspend fun resolveCoordinates(lat: Double, lon: Double): Pair<String?, String?> = withContext(Dispatchers.IO) {
@@ -318,6 +326,7 @@ private fun WeatherApp() {
                     }
                 }
                 locationLabel = cleanedName ?: "Моё местоположение"
+                gpsLocationLabel = locationLabel
                 prefs.edit().putString("last_location_label", locationLabel).apply()
                 Log.i("WeatherLocation", "Определение названия завершено: ${locationLabel}")
             } else {
@@ -412,6 +421,9 @@ private fun WeatherApp() {
                 val successfulForecast = loaded
                 if (successfulForecast != null) {
                     forecast = successfulForecast
+                    val favoriteName = activeFavorite
+                    if (favoriteName != null) favoriteForecasts[favoriteName] = successfulForecast
+                    else if (selectedCoordinates == gpsCoordinates) gpsForecast = successfulForecast
                     WeatherDiagnostics.add("ИТОГ: прогноз успешно загружен. Число попыток: $attemptsUsed.")
                     Log.i("WeatherForecast", "Прогноз загружен: fields=${successfulForecast.fields.size}, source=${successfulForecast.source}")
                 } else {
@@ -454,7 +466,19 @@ private fun WeatherApp() {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     NavigationBarItem(selected = selected == 0, onClick = { selected = 0 },
                         icon = { Text("▥", fontSize = 21.sp) }, label = { Text("Графики") })
-                    NavigationBarItem(selected = selected == 1, onClick = { selected = 1 },
+                    NavigationBarItem(selected = selected == 1, onClick = {
+                        if (selected != 1) {
+                            activeFavorite = null
+                            if (gpsCoordinates != null) {
+                                selectedCoordinates = gpsCoordinates
+                                forecast = gpsForecast
+                                locationLabel = gpsLocationLabel
+                                selectedCountryCode = null
+                                forecastError = null
+                                selected = 1
+                            } else { selected = 1; requestPhoneLocation() }
+                        }
+                    },
                         icon = { Text("⌂", fontSize = 23.sp) }, label = { Text("Главная") })
                     NavigationBarItem(selected = selected == 2, onClick = { selected = 2 },
                         icon = { Text("☆", fontSize = 22.sp) }, label = { Text("Избранное") })
@@ -492,7 +516,31 @@ private fun WeatherApp() {
                         favoriteSearch = ""
                         searchResults = emptyList()
                     },
+                    activeFavorite = activeFavorite,
+                    activeForecasts = favoriteForecasts,
+                    onSwipe = { delta ->
+                        val current = favorites.indexOf(activeFavorite)
+                        val next = (current + delta).coerceIn(0, favorites.lastIndex)
+                        if (next != current && next >= 0) {
+                            val place = favorites[next]
+                            activeFavorite = place
+                            scope.launch {
+                                val coords = geocodePlace(place)
+                                if (coords != null) {
+                                    val resolved = withTimeoutOrNull(8000L) { resolveCoordinates(coords.latitude, coords.longitude) }
+                                    selectedCountryCode = resolved?.second?.uppercase(Locale.ROOT)
+                                    selectedCoordinates = coords.latitude to coords.longitude
+                                    forecast = favoriteForecasts[place]
+                                    forecastRefreshToken++
+                                }
+                            }
+                        }
+                    },
                     onSelect = { place ->
+                        if (gpsCoordinates == null && selectedCoordinates != null && activeFavorite == null) {
+                            gpsCoordinates = selectedCoordinates; gpsForecast = forecast; gpsLocationLabel = locationLabel
+                        }
+                        activeFavorite = place
                         locationLabel = place
                         prefs.edit().putString("last_location_label", place).apply()
                         selected = 1
@@ -504,6 +552,7 @@ private fun WeatherApp() {
                                 selectedCountryCode = resolved?.second?.uppercase(Locale.ROOT)
                                 prefs.edit().putString("last_country_code", selectedCountryCode).apply()
                                 selectedCoordinates = coords.latitude to coords.longitude
+                                forecast = favoriteForecasts[place]
                                 forecastRefreshToken++
                                 forecastError = null
                             } else {
@@ -517,6 +566,7 @@ private fun WeatherApp() {
                     onDelete = { place -> saveFavorites(favorites - place) },
                     onUseGps = {
                         // Явный возврат к GPS должен переключить даже если телефон рядом с избранным городом.
+                        activeFavorite = null
                         selectedCoordinates = null
                         selectedCountryCode = null
                         prefs.edit().remove("last_country_code").apply()
@@ -654,7 +704,10 @@ private fun FavoritesScreen(
     onSelect: (String) -> Unit,
     onRename: (String, String) -> Unit,
     onDelete: (String) -> Unit,
-    onUseGps: () -> Unit
+    onUseGps: () -> Unit,
+    activeFavorite: String?,
+    activeForecasts: Map<String, WeatherForecast>,
+    onSwipe: (Int) -> Unit
 ) {
     var editingPlace by remember { mutableStateOf<String?>(null) }
     var editedName by remember { mutableStateOf("") }
@@ -688,6 +741,21 @@ private fun FavoritesScreen(
             Text("Ничего не найдено. Попробуйте уточнить название.", fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
         }
+        if (activeFavorite != null) {
+            val cached = activeForecasts[activeFavorite]
+            var dragTotal by remember(activeFavorite) { mutableFloatStateOf(0f) }
+            Column(Modifier.weight(1f).fillMaxWidth().pointerInput(activeFavorite, favorites) {
+                detectHorizontalDragGestures(onHorizontalDrag = { _, amount -> dragTotal += amount }, onDragEnd = {
+                    if (dragTotal < -55f) onSwipe(1) else if (dragTotal > 55f) onSwipe(-1)
+                    dragTotal = 0f
+                }, onDragCancel = { dragTotal = 0f })
+            }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Text(activeFavorite, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text(cached?.at("temperature_2m")?.let { it.value.toInt().toString() + "°" } ?: "Загружаем прогноз…", fontSize = 54.sp, fontWeight = FontWeight.Light)
+                Text("Смахните влево или вправо для другого города", fontSize = 12.sp)
+                Text((favorites.indexOf(activeFavorite) + 1).toString() + " из " + favorites.size, fontSize = 11.sp)
+            }
+        }
         Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Сохранённые места", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -706,6 +774,7 @@ private fun FavoritesScreen(
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f).clickable { onSelect(place) }.padding(vertical = 5.dp)) {
                                 Text(place, fontWeight = FontWeight.Medium)
+                                Text(activeForecasts[place]?.at("temperature_2m")?.let { it.value.toInt().toString() + "°" } ?: "—", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                                 Text("Нажмите, чтобы открыть", fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
                             }
@@ -992,7 +1061,13 @@ private fun GraphCard(title: String, points: List<WeatherPoint>, lineColor: Colo
     SectionCard(title) {
         Text(if (points.isEmpty()) "Нет данных" else "${points.size} значений · ${formatForecastDate(points.first().validTime)} — ${formatForecastDate(points.last().validTime)}",
             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
-        Canvas(Modifier.fillMaxWidth().height(112.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.width(38.dp).height(112.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            val minV = points.minOfOrNull { it.value } ?: 0.0
+            val maxV = points.maxOfOrNull { it.value } ?: 0.0
+            for (i in 0..4) Text("%.1f".format(maxV - (maxV - minV) * i / 4), fontSize = 9.sp, maxLines = 1)
+        }
+        Canvas(Modifier.weight(1f).height(112.dp)) {
             val left = 12f
             val right = size.width - 12f
             val top = 12f
@@ -1013,7 +1088,14 @@ private fun GraphCard(title: String, points: List<WeatherPoint>, lineColor: Colo
                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
                 drawPath(path, lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
+                values.forEachIndexed { i, value ->
+                    val x = left + (right - left) * i / (values.size - 1)
+                    val y = bottom - ((value - minValue) / range).toFloat() * (bottom - top)
+                    drawCircle(Color.White, radius = 5.5f, center = Offset(x, y))
+                    drawCircle(lineColor, radius = 3.2f, center = Offset(x, y))
+                }
             }
+        }
         }
         if (points.isNotEmpty()) {
             val first = points.first().value
