@@ -310,7 +310,13 @@ private fun WeatherApp() {
                     resolveCoordinates(bestLocation.latitude, bestLocation.longitude)
                 }
                 val cleanedName = cleanPlaceName(resolved?.first)
-                resolved?.second?.let { code -> selectedCountryCode = code; prefs.edit().putString("last_country_code", code).apply() }
+                resolved?.second?.uppercase(Locale.ROOT)?.let { code ->
+                    if (code != selectedCountryCode) {
+                        selectedCountryCode = code
+                        prefs.edit().putString("last_country_code", code).apply()
+                        forecastRefreshToken++
+                    }
+                }
                 locationLabel = cleanedName ?: "Моё местоположение"
                 prefs.edit().putString("last_location_label", locationLabel).apply()
                 Log.i("WeatherLocation", "Определение названия завершено: ${locationLabel}")
@@ -498,6 +504,7 @@ private fun WeatherApp() {
                                 selectedCountryCode = resolved?.second?.uppercase(Locale.ROOT)
                                 prefs.edit().putString("last_country_code", selectedCountryCode).apply()
                                 selectedCoordinates = coords.latitude to coords.longitude
+                                forecastRefreshToken++
                                 forecastError = null
                             } else {
                                 Log.e("WeatherLocation", "Не удалось геокодировать выбранное место «$place»")
