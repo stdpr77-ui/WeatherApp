@@ -448,6 +448,23 @@ private fun WeatherApp() {
         }
     }
 
+    LaunchedEffect(favorites) {
+        // Заполняем температуры в списке избранного в фоне; активный экран и GPS не переключаем.
+        for (place in favorites) {
+            if (favoriteForecasts[place] != null) continue
+            try {
+                val coords = geocodePlace(place) ?: continue
+                val country = withTimeoutOrNull(8000L) { resolveCoordinates(coords.latitude, coords.longitude) }?.second
+                val result = WeatherApi.fetch(context, coords.latitude, coords.longitude, country)
+                favoriteForecasts[place] = result
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("WeatherFavorites", "Не удалось обновить температуру для «" + place + "»: " + e.message)
+            }
+        }
+    }
+
     LaunchedEffect(favoriteSearch) {
         val query = favoriteSearch.trim()
         if (query.length < 2) {
