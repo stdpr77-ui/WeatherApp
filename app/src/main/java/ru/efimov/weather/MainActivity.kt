@@ -105,6 +105,7 @@ private fun WeatherApp() {
     val scope = rememberCoroutineScope()
     var selected by remember { mutableIntStateOf(1) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
+    var widgetTone by remember { mutableIntStateOf(prefs.getInt("widget_background_tone", 200).coerceIn(0, 200)) }
     var locationLabel by remember { mutableStateOf(prefs.getString("last_location_label", null) ?: "Определяем местоположение…") }
     var selectedCountryCode by remember { mutableStateOf(prefs.getString("last_country_code", null)) }
     var selectedCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
@@ -682,6 +683,33 @@ private fun WeatherApp() {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Оформление", fontWeight = FontWeight.SemiBold)
+                    Text("Фон виджета", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                    Text(
+                        when {
+                            widgetTone < 5 -> "Белый"
+                            widgetTone > 195 -> "Чёрный"
+                            widgetTone in 95..105 -> "Прозрачный"
+                            widgetTone < 100 -> "Светлый"
+                            else -> "Тёмный"
+                        },
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f)
+                    )
+                    Slider(
+                        value = widgetTone.toFloat(),
+                        onValueChange = { value ->
+                            widgetTone = value.roundToInt()
+                            prefs.edit().putInt("widget_background_tone", widgetTone).apply()
+                            WeatherWidgetProvider.updateAll(context)
+                        },
+                        valueRange = 0f..200f,
+                        steps = 19
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Белый", fontSize = 11.sp)
+                        Text("Прозрачный", fontSize = 11.sp)
+                        Text("Чёрный", fontSize = 11.sp)
+                    }
                     Text("Фоновое местоположение", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
                     Text(
                         "Чтобы виджет сам переключался на другой город, разрешите приложению доступ к местоположению «Всегда». Проверка выполняется примерно раз в час одним коротким запросом, без постоянного отслеживания.",
