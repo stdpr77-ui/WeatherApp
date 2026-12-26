@@ -41,10 +41,6 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_location, primaryText)
             views.setTextColor(R.id.widget_temperature, primaryText)
             views.setTextColor(R.id.widget_conditions, secondaryText)
-            views.setTextColor(R.id.widget_day_name, secondaryText)
-            views.setTextColor(R.id.widget_day_high, primaryText)
-            views.setTextColor(R.id.widget_day_low, secondaryText)
-            views.setTextColor(R.id.widget_day_rain, if (widgetTone < 50) 0xFF176B91.toInt() else 0xFF8CCBE5.toInt())
             views.setInt(R.id.widget_divider, "setBackgroundColor", if (widgetTone < 50) 0xFFB7BEC5.toInt() else 0xFF42464D.toInt())
             val temp = forecast?.at("temperature_2m")
             views.setTextViewText(R.id.widget_location, place)
@@ -70,6 +66,10 @@ class WeatherWidgetProvider : AppWidgetProvider() {
 
             days.forEachIndexed { index, entry ->
                 val dayViews = RemoteViews(context.packageName, R.layout.weather_widget_day)
+                dayViews.setTextColor(R.id.widget_day_name, secondaryText)
+                dayViews.setTextColor(R.id.widget_day_high, primaryText)
+                dayViews.setTextColor(R.id.widget_day_low, secondaryText)
+                dayViews.setTextColor(R.id.widget_day_rain, if (widgetTone < 50) 0xFF176B91.toInt() else 0xFF8CCBE5.toInt())
                 val values = entry.value.map { it.value }
                 val high = values.maxOrNull()
                 val low = values.minOrNull()
@@ -98,6 +98,10 @@ class WeatherWidgetProvider : AppWidgetProvider() {
 
             if (days.isEmpty()) {
                 val empty = RemoteViews(context.packageName, R.layout.weather_widget_day)
+                empty.setTextColor(R.id.widget_day_name, secondaryText)
+                empty.setTextColor(R.id.widget_day_high, primaryText)
+                empty.setTextColor(R.id.widget_day_low, secondaryText)
+                empty.setTextColor(R.id.widget_day_rain, if (widgetTone < 50) 0xFF176B91.toInt() else 0xFF8CCBE5.toInt())
                 empty.setTextViewText(R.id.widget_day_name, "Прогноз")
                 empty.setTextViewText(R.id.widget_day_high, "—°")
                 empty.setTextViewText(R.id.widget_day_low, "—°")
