@@ -83,6 +83,19 @@ private fun cleanPlaceName(value: String?): String? {
 }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val ACTION_OPEN_GPS_FROM_WIDGET = "ru.efimov.weather.OPEN_GPS_FROM_WIDGET"
+    }
+
+    var widgetGpsOpenRequest by mutableIntStateOf(0)
+        private set
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_OPEN_GPS_FROM_WIDGET) widgetGpsOpenRequest++
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val startupPrefs = getSharedPreferences("weather_settings", Context.MODE_PRIVATE)
         val savedMode = startupPrefs.getString("theme_mode", "system") ?: "system"
@@ -94,6 +107,7 @@ class MainActivity : ComponentActivity() {
         }
         setTheme(if (startDark) R.style.AppTheme_Dark else R.style.AppTheme_Light)
         super.onCreate(savedInstanceState)
+        if (intent?.action == ACTION_OPEN_GPS_FROM_WIDGET) widgetGpsOpenRequest = 1
         window.setBackgroundDrawableResource(if (startDark) R.color.splash_background_dark else R.color.splash_background_light)
         setContent { WeatherApp() }
     }
@@ -102,6 +116,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun WeatherApp() {
     val context = LocalContext.current
+    val activity = context as? MainActivity
     val prefs = remember { context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var selected by remember { mutableIntStateOf(1) }
@@ -376,6 +391,21 @@ private fun WeatherApp() {
     DisposableEffect(context) {
         NetworkDiagnostics.start(context)
         onDispose { NetworkDiagnostics.stop() }
+    }
+
+    LaunchedEffect(activity?.widgetGpsOpenRequest) {
+        if ((activity?.widgetGpsOpenRequest ?: 0) > 0) {
+            WeatherDiagnostics.add("Виджет: открытие приложения с принудительным переходом на актуальное GPS-местоположение.")
+            activeFavorite = null
+            selected = 1
+            selectedCoordinates = gpsCoordinates
+            forecast = gpsForecast ?: WeatherCache.load(context, "gps")
+            locationLabel = gpsLocationLabel
+            selectedCountryCode = gpsCountryCode ?: prefs.getString("last_gps_country_code", null)
+            forecastError = null
+            skipNextForecastFetch = false
+            requestPhoneLocation()
+        }
     }
 
     LaunchedEffect(Unit) {
