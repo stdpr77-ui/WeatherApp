@@ -40,12 +40,13 @@
             android:textColor="#C8D1DA"
             android:textSize="11sp" />
     </LinearLayout>
-    <View
+    <TextView
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="8dp"
         android:layout_marginBottom="6dp"
-        android:background="#42464D" />
+        android:background="#42464D"
+        android:text="" />
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
