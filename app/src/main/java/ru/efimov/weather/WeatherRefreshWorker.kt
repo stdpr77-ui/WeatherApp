@@ -80,7 +80,8 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
         return try {
             var lat = oldLat
             var lon = oldLon
-            var country = prefs.getString("last_country_code", null)
+            var country = prefs.getString("last_gps_country_code", null)
+                ?: prefs.getString("last_country_code", null)
             var placeLabel: String? = null
             val foregroundGranted =
                 context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -117,7 +118,10 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                         lon = current.longitude
                         val resolved = reverseGeocode(current)
                         placeLabel = resolved.first
-                        resolved.second?.takeIf { it.isNotBlank() }?.let { country = it.uppercase(Locale.ROOT) }
+                        resolved.second?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("[A-Z]{2}")) }?.let {
+                            country = it
+                            prefs.edit().putString("last_gps_country_code", it).apply()
+                        }
                         Log.i(TAG, "Обнаружено перемещение ${distance[0].toInt()} м; новый прогноз: $lat,$lon")
                     } else {
                         Log.i(TAG, "Местоположение не изменилось существенно: ${distance[0].toInt()} м; оставляем прежнюю точку.")
