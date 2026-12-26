@@ -110,14 +110,15 @@ class WeatherWidgetProvider : AppWidgetProvider() {
                 views.addView(R.id.widget_days_container, empty)
             }
 
-            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            if (intent != null) {
-                val pending = PendingIntent.getActivity(
-                    context, 0, intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                views.setOnClickPendingIntent(R.id.weather_widget_root, pending)
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = MainActivity.ACTION_OPEN_GPS_FROM_WIDGET
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
+            val pending = PendingIntent.getActivity(
+                context, id, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.weather_widget_root, pending)
             manager.updateAppWidget(id, views)
         }
     }
