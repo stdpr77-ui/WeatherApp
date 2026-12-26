@@ -714,6 +714,7 @@ private fun DiagnosticsDialog(running: Boolean, onDismiss: () -> Unit, onCapture
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun FavoritesScreen(
     modifier: Modifier = Modifier,
     query: String,
@@ -1093,8 +1094,8 @@ private fun GraphCard(title: String, points: List<WeatherPoint>, lineColor: Colo
             val right = size.width - 12f
             val top = 12f
             val bottom = size.height - 12f
-            for (i in 0..3) {
-                val y = top + (bottom - top) * i / 3
+            for (i in 0..4) {
+                val y = top + (bottom - top) * i / 4
                 drawLine(Color.LightGray.copy(alpha = .55f), Offset(left, y), Offset(right, y), 1f)
             }
             if (points.size >= 2) {
