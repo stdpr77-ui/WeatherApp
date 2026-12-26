@@ -105,6 +105,7 @@ private fun WeatherApp() {
     var locationLabel by remember { mutableStateOf(prefs.getString("last_location_label", null) ?: "Определяем местоположение…") }
     var selectedCountryCode by remember { mutableStateOf(prefs.getString("last_country_code", null)) }
     var selectedCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var forecastRefreshToken by remember { mutableIntStateOf(0) }
     var forecast by remember { mutableStateOf<WeatherForecast?>(null) }
     var forecastLoading by remember { mutableStateOf(false) }
     var diagnosticRunning by remember { mutableStateOf(false) }
@@ -355,7 +356,7 @@ private fun WeatherApp() {
 
     LaunchedEffect(Unit) { requestPhoneLocation() }
 
-    LaunchedEffect(selectedCoordinates) {
+    LaunchedEffect(selectedCoordinates, selectedCountryCode, forecastRefreshToken) {
         val coordinates = selectedCoordinates
         if (coordinates != null) {
             val (lat, lon) = coordinates
@@ -419,8 +420,10 @@ private fun WeatherApp() {
                 throw e
             } finally {
                 forecastLoading = false
+                refreshing = false
             }
         } else {
+            refreshing = false
             Log.w("WeatherForecast", "Загрузка не запущена: координаты отсутствуют")
         }
     }
@@ -457,9 +460,10 @@ private fun WeatherApp() {
                     Modifier.padding(padding), locationLabel = locationLabel,
                     isRefreshing = refreshing,
                     onRefresh = {
-                        if (!refreshing) scope.launch {
+                        if (!refreshing) {
                             refreshing = true
-                            try { loadPhoneLocation() } finally { refreshing = false }
+                            forecastRefreshToken++
+                            if (selectedCoordinates == null) refreshing = false
                         }
                     },
                     onSettingsClick = { settingsOpen = true },
@@ -492,6 +496,9 @@ private fun WeatherApp() {
                             val coords = geocodePlace(place)
                             if (coords != null) {
                                 Log.i("WeatherLocation", "Выбрано сохранённое место «$place»: lat=${coords.latitude} lon=${coords.longitude}")
+                                val resolved = withTimeoutOrNull(8000L) { resolveCoordinates(coords.latitude, coords.longitude) }
+                                selectedCountryCode = resolved?.second?.uppercase(Locale.ROOT)
+                                prefs.edit().putString("last_country_code", selectedCountryCode).apply()
                                 selectedCoordinates = coords.latitude to coords.longitude
                                 forecastError = null
                             } else {
@@ -740,28 +747,28 @@ private fun HomeScreen(
     val homeScrollState = rememberScrollState()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val refreshThresholdPx = with(density) { 72.dp.toPx() }
-    var pullDistance by remember { mutableFloatStateOf(0f) }
+    val pullDistance = remember { floatArrayOf(0f) }
     val refreshConnection = remember(homeScrollState, refreshThresholdPx, isRefreshing, onRefresh) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (isRefreshing) return Offset.Zero
                 if (available.y > 0f && homeScrollState.value == 0) {
-                    val consumed = minOf(available.y, refreshThresholdPx - pullDistance)
+                    val consumed = minOf(available.y, refreshThresholdPx - pullDistance[0])
                     if (consumed > 0f) {
-                        pullDistance += consumed
+                        pullDistance[0] += consumed
                         return Offset(0f, consumed)
                     }
-                } else if (available.y < 0f && pullDistance > 0f) {
-                    val consumed = minOf(-available.y, pullDistance)
-                    pullDistance -= consumed
+                } else if (available.y < 0f && pullDistance[0] > 0f) {
+                    val consumed = minOf(-available.y, pullDistance[0])
+                    pullDistance[0] -= consumed
                     return Offset(0f, -consumed)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                val shouldRefresh = pullDistance >= refreshThresholdPx
-                pullDistance = 0f
+                val shouldRefresh = pullDistance[0] >= refreshThresholdPx
+                pullDistance[0] = 0f
                 if (shouldRefresh && !isRefreshing) {
                     onRefresh()
                     return Velocity(0f, available.y)
@@ -852,7 +859,7 @@ private fun HomeScreen(
                 }
                 Spacer(Modifier.height(2.dp))
             }
-            if (isRefreshing || pullDistance > 0f) {
+            if (isRefreshing) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(20.dp),
                     strokeWidth = 2.dp
@@ -937,6 +944,13 @@ private fun SectionCard(title: String? = null, content: @Composable ColumnScope.
     }
 }
 
+private fun formatGraphAxisTime(value: String, useDates: Boolean): String = try {
+    val instant = java.time.Instant.parse(value)
+    val zoned = instant.atZone(ZoneId.systemDefault())
+    if (useDates) zoned.format(DateTimeFormatter.ofPattern("d MMM", Locale("ru")))
+    else zoned.format(DateTimeFormatter.ofPattern("HH:mm", Locale("ru")))
+} catch (_: Exception) { value }
+
 private fun windDirectionName(degrees: Double): String {
     val names = listOf("С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ")
     val normalized = ((degrees % 360.0) + 360.0) % 360.0
@@ -993,6 +1007,26 @@ private fun GraphCard(title: String, points: List<WeatherPoint>, lineColor: Colo
             val last = points.last().value
             Text("$subtitle · ${"%.1f".format(first)} → ${"%.1f".format(last)} ${points.first().units}",
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
+            val axisIndices = remember(points) {
+                if (points.size <= 1) listOf(0) else
+                    listOf(0, points.size / 4, points.size / 2, (points.size * 3) / 4, points.lastIndex).distinct()
+            }
+            val useDates = remember(points) {
+                try {
+                    val firstTime = java.time.Instant.parse(points.first().validTime)
+                    val lastTime = java.time.Instant.parse(points.last().validTime)
+                    java.time.Duration.between(firstTime, lastTime).toHours() > 24
+                } catch (_: Exception) { false }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                axisIndices.forEach { index ->
+                    Text(
+                        formatGraphAxisTime(points[index].validTime, useDates),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f)
+                    )
+                }
+            }
         } else Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
     }
 }
