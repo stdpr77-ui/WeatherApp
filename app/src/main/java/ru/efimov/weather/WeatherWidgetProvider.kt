@@ -10,11 +10,20 @@ import android.widget.RemoteViews
 import kotlin.math.roundToInt
 
 class WeatherWidgetProvider : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        super.onReceive(context, intent)
+        if (intent?.action == ACTION_REFRESH) {
+            WeatherRefreshScheduler.refreshNow(context)
+        }
+    }
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         ids.forEach { updateOne(context, manager, it) }
     }
 
     companion object {
+        const val ACTION_REFRESH = "ru.efimov.weather.ACTION_WIDGET_REFRESH"
+
         fun updateAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val component = ComponentName(context, WeatherWidgetProvider::class.java)
@@ -39,6 +48,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             val secondaryText = if (widgetTone < 50) 0xFF424B55.toInt() else 0xFFC8D1DA.toInt()
             views.setInt(R.id.weather_widget_root, "setBackgroundColor", backgroundColor)
             views.setTextColor(R.id.widget_location, primaryText)
+            views.setTextColor(R.id.widget_refresh, primaryText)
             views.setTextColor(R.id.widget_temperature, primaryText)
             views.setTextColor(R.id.widget_conditions, secondaryText)
             views.setInt(R.id.widget_divider, "setBackgroundColor", if (widgetTone < 50) 0xFFB7BEC5.toInt() else 0xFF42464D.toInt())
@@ -119,6 +129,15 @@ class WeatherWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.weather_widget_root, pending)
+            val refreshIntent = Intent(context, WeatherWidgetProvider::class.java).apply {
+                action = ACTION_REFRESH
+            }
+            val refreshPending = PendingIntent.getBroadcast(
+                context, id + 100_000, refreshIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_refresh, refreshPending)
+            views.setContentDescription(R.id.widget_refresh, "Обновить погоду")
             manager.updateAppWidget(id, views)
         }
     }
