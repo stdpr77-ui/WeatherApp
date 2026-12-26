@@ -944,9 +944,9 @@ private fun SectionCard(title: String? = null, content: @Composable ColumnScope.
 
 private fun formatGraphAxisTime(value: String, useDates: Boolean): String = try {
     val instant = java.time.Instant.parse(value)
-    val zoned = instant.atZone(ZoneId.systemDefault())
-    if (useDates) zoned.format(DateTimeFormatter.ofPattern("d MMM", Locale("ru")))
-    else zoned.format(DateTimeFormatter.ofPattern("HH:mm", Locale("ru")))
+    val zoned = instant.atZone(java.time.ZoneId.systemDefault())
+    if (useDates) zoned.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale("ru")))
+    else zoned.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm", Locale("ru")))
 } catch (_: Exception) { value }
 
 private fun windDirectionName(degrees: Double): String {
