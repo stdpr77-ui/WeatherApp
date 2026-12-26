@@ -12,8 +12,8 @@ android {
         applicationId = "ru.efimov.weather"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "0.28.4"
+        versionCode = 33
+        versionName = "0.28.5"
     }
 
     signingConfigs {
