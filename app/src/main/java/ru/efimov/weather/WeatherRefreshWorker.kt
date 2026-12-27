@@ -155,6 +155,32 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                         .apply()
                 }
             }
+            // Обновляем все избранные города независимо от того, открыто ли приложение.
+            // Каждый город сохраняется в собственный кэш и не затрагивает GPS-кэш/виджет.
+            val favoritePlaces = prefs.getStringSet("favorite_places", emptySet()).orEmpty().toList()
+            WeatherDiagnostics.add("Фоновое обновление: найдено избранных городов=${favoritePlaces.size}.")
+            if (Geocoder.isPresent()) {
+                val geocoder = Geocoder(context, Locale("ru"))
+                for (place in favoritePlaces) {
+                    try {
+                        @Suppress("DEPRECATION")
+                        val address = geocoder.getFromLocationName(place, 1)?.firstOrNull()
+                        if (address == null) {
+                            WeatherDiagnostics.add("Избранное «$place»: не удалось определить координаты; оставляем прежний кэш.")
+                            continue
+                        }
+                        val favoriteCountry = address.countryCode?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("[A-Z]{2}")) }
+                        val favoriteForecast = WeatherApi.fetch(context, address.latitude, address.longitude, favoriteCountry)
+                        WeatherCache.save(context, "favorite:$place", favoriteForecast)
+                        WeatherDiagnostics.add("Избранное «$place»: прогноз обновлён; source=${favoriteForecast.source}.")
+                    } catch (e: Exception) {
+                        WeatherDiagnostics.add("Избранное «$place»: ошибка обновления ${e.javaClass.simpleName}: ${e.message ?: "без сообщения"}; прежний кэш сохранён.")
+                        Log.w(TAG, "Не удалось обновить избранное «$place»: ${e.message}", e)
+                    }
+                }
+            } else {
+                WeatherDiagnostics.add("Фоновое обновление избранного пропущено: Geocoder недоступен.")
+            }
             WeatherDiagnostics.add("Фоновое обновление: передаём обновлённый прогноз виджету.")
             WeatherWidgetProvider.updateAll(context)
             WeatherDiagnostics.add("Фоновое обновление завершено; перемещение=${lat != oldLat || lon != oldLon}; source=${forecast.source}.")
