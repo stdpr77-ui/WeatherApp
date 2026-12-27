@@ -1318,8 +1318,17 @@ private fun CurrentWeatherCard(
     val humidity = forecast?.at("humidity_percent")
     val gust = forecast?.at("wind_gust_10m")
     val rain = forecast?.at("precipitation_3h_mm")
+    val currentWind = freshCurrent?.windSpeedMs
+    val currentDirection = freshCurrent?.windDirection?.let { localizedWindDirection(it) }
+    val currentPressure = freshCurrent?.pressureHpa
+    val currentCloud = freshCurrent?.cloudPercent
+    val currentDew = freshCurrent?.dewpointC
+    val currentHumidity = freshCurrent?.humidityPercent
+    val currentGust = freshCurrent?.windGustMs
+    val currentRain = freshCurrent?.precipitationMm
+    val currentFeelsLike = freshCurrent?.feelsLikeC
+    val cloudValue = (currentCloud?.toDouble() ?: cloud?.value) ?: 60.0
     val type = forecast?.at("precipitation_type")?.typeName.orEmpty().lowercase()
-    val cloudValue = cloud?.value ?: 60.0
     val icon = when {
         type.contains("снег") -> "❄️"
         type.contains("дожд") || type.contains("лив") || (rain?.value ?: 0.0) >= 0.1 -> "🌧️"
@@ -1336,7 +1345,7 @@ private fun CurrentWeatherCard(
         cloudValue <= 65.0 -> "Переменная\nоблачность"
         else -> "Облачно"
     }
-    val directionText = direction?.let { windDirectionName(it.value) } ?: "—"
+    val directionText = currentDirection ?: direction?.let { windDirectionName(it.value) } ?: "—"
     val source = when {
         forecast?.source?.contains("icon", true) == true && forecast.source.contains("ecmwf", true) -> "ICON-RU + ECMWF"
         forecast?.source?.contains("ecmwf", true) == true -> "ECMWF"
@@ -1352,12 +1361,14 @@ private fun CurrentWeatherCard(
             }
             Box(Modifier.width(1.dp).height(178.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .22f)))
             Column(Modifier.weight(1.28f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Metric("Влажность", humidity?.let { it.value.toInt().toString() + "%" } ?: "—")
-                Metric("Облачность", cloud?.let { it.value.toInt().toString() + "%" } ?: "—")
-                Metric("Ветер", wind?.let { directionText + ", " + "%.0f".format(it.value) + " м/с" } ?: "—")
-                Metric("Порывы", gust?.let { "%.0f".format(it.value) + " м/с" } ?: "—")
-                Metric("Давление", pressure?.let { it.value.toInt().toString() + " гПа" } ?: "—")
-                Metric("Точка росы", dew?.let { it.value.toInt().toString() + "°" } ?: "—")
+                Metric("Влажность", (currentHumidity?.toString()?.plus("%")) ?: humidity?.let { it.value.toInt().toString() + "%" } ?: "—")
+                Metric("Облачность", (currentCloud?.toString()?.plus("%")) ?: cloud?.let { it.value.toInt().toString() + "%" } ?: "—")
+                Metric("Ветер", (currentWind ?: wind?.value)?.let { directionText + ", " + "%.1f".format(it) + " м/с" } ?: "—")
+                Metric("Порывы", (currentGust ?: gust?.value)?.let { "%.1f".format(it) + " м/с" } ?: "—")
+                Metric("Осадки", currentRain?.let { "%.1f".format(it) + " мм" } ?: rain?.let { "%.1f".format(it.value) + " мм/3 ч" } ?: "—")
+                Metric("Давление", (currentPressure ?: pressure?.value)?.let { it.toInt().toString() + " гПа" } ?: "—")
+                Metric("Точка росы", (currentDew ?: dew?.value)?.let { it.toInt().toString() + "°" } ?: "—")
+                if (currentFeelsLike != null) Metric("Ощущается", currentFeelsLike.roundToInt().toString() + "°")
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
@@ -1461,6 +1472,14 @@ private fun windDirectionName(degrees: Double): String {
     val names = listOf("С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ")
     val normalized = ((degrees % 360.0) + 360.0) % 360.0
     return names[((normalized + 22.5) / 45.0).toInt() % 8]
+}
+
+private fun localizedWindDirection(code: String): String = when (code.uppercase(Locale.ROOT)) {
+    "N" -> "С"; "NNE" -> "ССВ"; "NE" -> "СВ"; "ENE" -> "ВСВ"
+    "E" -> "В"; "ESE" -> "ВЮВ"; "SE" -> "ЮВ"; "SSE" -> "ЮЮВ"
+    "S" -> "Ю"; "SSW" -> "ЮЮЗ"; "SW" -> "ЮЗ"; "WSW" -> "ЗЮЗ"
+    "W" -> "З"; "WNW" -> "ЗСЗ"; "NW" -> "СЗ"; "NNW" -> "ССЗ"
+    else -> code
 }
 
 @Composable
