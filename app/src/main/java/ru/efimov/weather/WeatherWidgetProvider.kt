@@ -96,7 +96,11 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             val prefs = context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE)
             val forecast = WeatherCache.load(context, "gps")
             WeatherDiagnostics.add("Виджет #$id: кэш GPS-прогноза ${if (forecast == null) "пуст" else "найден"}; источник=${forecast?.source ?: "нет данных"}.")
-            val place = prefs.getString("last_location_label", "Моё местоположение") ?: "Моё местоположение"
+            // Виджет всегда показывает GPS-прогноз, поэтому и подпись берём только из GPS-названия.
+            // last_location_label может временно содержать название открытого избранного города.
+            val place = prefs.getString("gps_location_label", null)
+                ?: prefs.getString("last_location_label", "Моё местоположение")
+                ?: "Моё местоположение"
             val widgetTone = prefs.getInt("widget_background_tone", 200).coerceIn(0, 200)
             val backgroundColor = when {
                 widgetTone <= 100 -> android.graphics.Color.argb(
