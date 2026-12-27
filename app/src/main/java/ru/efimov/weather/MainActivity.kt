@@ -1124,6 +1124,7 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
     val dailyRain = forecast?.fields?.get("precipitation_daily_mm").orEmpty().associateBy { it.date ?: it.validTime.take(10) }
     val clouds = forecast?.fields?.get("cloud_cover").orEmpty()
     val rain3h = forecast?.fields?.get("precipitation_3h_mm").orEmpty()
+    val rainByTime = rain3h.associateBy { it.validTime }
     val types = forecast?.fields?.get("precipitation_type").orEmpty()
     if (days.isEmpty()) { Text(if (loading) "Загружаем прогноз…" else "Нет данных"); return }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1137,7 +1138,8 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
                     val nightSet = nighttime.ifEmpty { indices }
                     val cloud = daySet.mapNotNull { clouds.getOrNull(it)?.value }.average().takeIf { it.isFinite() } ?: 60.0
                     val kind = indices.mapNotNull { types.getOrNull(it)?.typeName }.joinToString(" ").lowercase()
-                    val dailyFromIntervals = indices.mapNotNull { rain3h.getOrNull(it)?.value }.sum().takeIf { indices.any { i -> rain3h.getOrNull(i)?.value != null } }
+                    val intervalValues = indices.mapNotNull { rainByTime[temperatures[it].validTime]?.value }
+                    val dailyFromIntervals = intervalValues.sum().takeIf { intervalValues.isNotEmpty() }
                     val precipitation = dailyRain[entry.key]?.value ?: dailyFromIntervals
                     val wet = kind.contains("дожд") || kind.contains("лив") || kind.contains("снег") || (precipitation ?: 0.0) >= 0.1
                     val icon = when { kind.contains("снег") -> "❄️"; wet -> "🌧️"; cloud <= 25.0 -> "☀️"; cloud <= 65.0 -> "🌤️"; else -> "☁️" }
@@ -1147,11 +1149,11 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
                     val weekday = date?.format(java.time.format.DateTimeFormatter.ofPattern("EEE", Locale("ru")))?.replaceFirstChar { it.uppercase(Locale("ru")) } ?: "—"
                     val dateLabel = date?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale("ru"))) ?: entry.key
                     Column(
-                        Modifier.weight(1f).height(112.dp)
+                        Modifier.weight(1f).height(120.dp)
                             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(11.dp))
                             .padding(horizontal = 1.dp, vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(if (rowIndex == 0 && columnIndex == 0) "Сегодня" else weekday, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(dateLabel, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
@@ -1239,12 +1241,13 @@ private fun HourlyForecastCard(forecast: WeatherForecast?, loading: Boolean) {
             points.forEachIndexed { displayIndex, indexed ->
                 val index = indexed.index
                 val point = indexed.value
-                val rainPoint = forecast?.fields?.get("precipitation_3h_mm")?.getOrNull(index)
+                val rainPoint = forecast?.fields?.get("precipitation_3h_mm")?.firstOrNull { it.validTime == point.validTime }
+                    ?: forecast?.fields?.get("precipitation_3h_mm")?.getOrNull(index)
                 val rain = rainPoint?.value
                 val kind = forecast?.at("precipitation_type", index)?.typeName.orEmpty().lowercase()
                 val clouds = forecast?.at("cloud_cover", index)?.value ?: 60.0
                 val icon = when { kind.contains("снег") -> "❄️"; kind.contains("дожд") || kind.contains("лив") || (rain ?: 0.0) >= 0.1 -> "🌧️"; clouds <= 25.0 -> "☀️"; clouds <= 65.0 -> "🌤️"; else -> "☁️" }
-                Column(Modifier.width(76.dp).height(116.dp).padding(horizontal = 3.dp, vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.width(76.dp).height(128.dp).padding(horizontal = 3.dp, vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(formatForecastTime(point.validTime), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     Text(icon, fontSize = 30.sp)
                     Text(point.value.roundToInt().toString() + "°", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
