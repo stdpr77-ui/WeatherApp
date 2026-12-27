@@ -159,7 +159,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             val hourlyPoints = temperatures.withIndex().filter { (_, point) ->
                 runCatching {
                     val instant = java.time.Instant.parse(point.validTime)
-                    !instant.isBefore(now) && !instant.isAfter(limit)
+                    !instant.isBefore(now.minusSeconds(3 * 60 * 60L)) && !instant.isAfter(limit)
                 }.getOrDefault(false)
             }.take(6)
 
