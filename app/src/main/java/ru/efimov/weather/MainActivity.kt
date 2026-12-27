@@ -418,6 +418,14 @@ private fun WeatherApp() {
     }
 
     LaunchedEffect(Unit) {
+        // При каждом запуске начинаем с главной и GPS, а не с ранее открытого избранного места.
+        activeFavorite = null
+        selected = 1
+        selectedCoordinates = null
+        forecast = gpsForecast ?: WeatherCache.load(context, "gps")
+        locationLabel = gpsLocationLabel
+        selectedCountryCode = gpsCountryCode ?: prefs.getString("last_gps_country_code", null)
+        forecastError = null
         WeatherRefreshScheduler.ensure(context)
         WeatherWidgetProvider.updateAll(context)
         requestPhoneLocation()
@@ -1120,8 +1128,21 @@ private fun precipitationMark(typeName: String?): String {
 @Composable
 private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
     val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
-    val days = temperatures.indices.groupBy { temperatures[it].validTime.take(10) }.entries.take(10)
-    val dailyRain = forecast?.fields?.get("precipitation_daily_mm").orEmpty().associateBy { it.date ?: it.validTime.take(10) }
+    val zone = java.time.ZoneId.systemDefault()
+    val today = java.time.LocalDate.now(zone)
+    val earliest = java.time.Instant.now().minusSeconds(3 * 60 * 60L)
+    fun localDate(validTime: String): String? = runCatching {
+        java.time.Instant.parse(validTime).atZone(zone).toLocalDate().toString()
+    }.getOrNull()
+    val days = temperatures.indices
+        .filter { i -> runCatching { !java.time.Instant.parse(temperatures[i].validTime).isBefore(earliest) }.getOrDefault(false) }
+        .groupBy { localDate(temperatures[it].validTime) ?: "" }
+        .filterKeys { it.isNotBlank() }
+        .toSortedMap()
+        .entries.take(10)
+    val dailyRain = forecast?.fields?.get("precipitation_daily_mm").orEmpty()
+        .flatMap { point -> listOfNotNull(point.date, localDate(point.validTime)).distinct().map { it to point } }
+        .toMap()
     val clouds = forecast?.fields?.get("cloud_cover").orEmpty()
     val rain3h = forecast?.fields?.get("precipitation_3h_mm").orEmpty()
     val rainByTime = rain3h.associateBy { it.validTime }
@@ -1155,7 +1176,7 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
-                        Text(if (rowIndex == 0 && columnIndex == 0) "Сегодня" else weekday, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(if (date == today) "Сегодня" else weekday, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(dateLabel, fontSize = 10.sp, lineHeight = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
                         Text(icon, fontSize = 26.sp, lineHeight = 28.sp, maxLines = 1)
                         Text(max?.let { "$it°" } ?: "—°", fontSize = 15.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
