@@ -915,41 +915,7 @@ private fun FavoritesScreen(
                     }
                 }
                 SectionCard(title = "Прогноз по дням · доступный период") {
-                    val temperatures = cached?.fields?.get("temperature_2m").orEmpty()
-                    val days = temperatures.indices.groupBy { temperatures[it].validTime.take(10) }
-                    val dailyRain = cached?.fields?.get("precipitation_daily_mm").orEmpty()
-                        .associateBy { it.date ?: it.validTime.take(10) }
-                    days.entries.forEachIndexed { dayIndex, entry ->
-                        val values = entry.value.map { temperatures[it].value }
-                        val dateKey = temperatures[entry.value.first()].validTime.take(10)
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                if (dayIndex == 0) "Ближайший период"
-                                else formatForecastDate(temperatures[entry.value.first()].validTime),
-                                Modifier.weight(1f),
-                                fontWeight = if (dayIndex == 0) FontWeight.Bold else FontWeight.Normal
-                            )
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    values.maxOrNull()?.roundToInt().toString() + "° / " +
-                                        values.minOrNull()?.roundToInt().toString() + "°",
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    dailyRain[dateKey]?.let { "Осадки: %.1f мм".format(it.value) } ?: "Осадки: —",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f)
-                                )
-                            }
-                        }
-                        if (dayIndex != days.size - 1) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
-                        }
-                    }
-                    if (days.isEmpty()) Text(if (cached == null) "Загружаем прогноз…" else "Нет данных")
+                    DailyForecastStrip(cached, loading = cached == null && forecastLoading)
                 }
                 Text(
                     "Смахните влево или вправо для другого города",
@@ -1196,30 +1162,7 @@ private fun HomeScreen(
                     }
                 }
                 SectionCard(title = "Прогноз по дням · доступный период") {
-                    val points = forecast?.fields?.get("temperature_2m").orEmpty()
-                    val days = points.indices.groupBy { points[it].validTime.take(10) }
-                    val dailyPrecipitation = forecast?.fields?.get("precipitation_daily_mm").orEmpty()
-                        .associateBy { it.date ?: it.validTime.take(10) }
-                    days.entries.forEachIndexed { dayIndex, entry ->
-                        val values = entry.value.map { points[it].value }
-                        val dateKey = points[entry.value.first()].validTime.take(10)
-                        val dailyRain = dailyPrecipitation[dateKey]
-                        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (dayIndex == 0) "Ближайший период" else formatForecastDate(points[entry.value.first()].validTime),
-                                Modifier.weight(1f), fontWeight = if (dayIndex == 0) FontWeight.Bold else FontWeight.Normal)
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(values.maxOrNull()?.roundToInt().toString() + "° / " + values.minOrNull()?.roundToInt().toString() + "°",
-                                    fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    dailyRain?.let { "Осадки: %.1f мм".format(it.value) } ?: "Осадки: —",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f)
-                                )
-                            }
-                        }
-                        if (dayIndex != days.size - 1) HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
-                    }
-                    if (days.isEmpty()) Text(if (forecastLoading) "Загружаем прогноз…" else "Нет данных")
+                    DailyForecastStrip(forecast, loading = forecast == null && forecastLoading)
                 }
                 Spacer(Modifier.height(2.dp))
             }
@@ -1227,6 +1170,111 @@ private fun HomeScreen(
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(20.dp),
                     strokeWidth = 2.dp
+                )
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
+    val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
+    val groupedDays = temperatures.indices.groupBy { temperatures[it].validTime.take(10) }.entries.take(5)
+    val dailyPrecipitation = forecast?.fields?.get("precipitation_daily_mm").orEmpty()
+        .associateBy { it.date ?: it.validTime.take(10) }
+    val clouds = forecast?.fields?.get("cloud_cover").orEmpty()
+    val intervalPrecipitation = forecast?.fields?.get("precipitation_3h_mm").orEmpty()
+    val precipitationTypes = forecast?.fields?.get("precipitation_type").orEmpty()
+
+    fun iconFor(indices: List<Int>, day: Boolean): String {
+        val cloudValues = indices.mapNotNull { clouds.getOrNull(it)?.value }
+        val cloud = cloudValues.takeIf { it.isNotEmpty() }?.average() ?: 60.0
+        val hasSnow = indices.any { precipitationTypes.getOrNull(it)?.typeName.orEmpty().contains("снег", true) }
+        val hasRain = indices.any {
+            (intervalPrecipitation.getOrNull(it)?.value ?: 0.0) >= 0.1 ||
+                precipitationTypes.getOrNull(it)?.typeName.orEmpty().let { type ->
+                    type.contains("дожд", true) || type.contains("лив", true)
+                }
+        }
+        return when {
+            hasSnow -> "❄️"
+            hasRain -> "🌧️"
+            day && cloud <= 25.0 -> "☀️"
+            day && cloud <= 65.0 -> "🌤️"
+            !day && cloud <= 25.0 -> "🌙"
+            !day && cloud <= 65.0 -> "🌙☁️"
+            else -> "☁️"
+        }
+    }
+
+    if (groupedDays.isEmpty()) {
+        Text(if (loading) "Загружаем прогноз…" else "Нет данных")
+        return
+    }
+
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        groupedDays.forEachIndexed { dayIndex, entry ->
+            val indices = entry.value
+            val dayIndices = indices.filter { index ->
+                runCatching {
+                    val hour = java.time.Instant.parse(temperatures[index].validTime)
+                        .atZone(java.time.ZoneId.systemDefault()).hour
+                    hour in 6..17
+                }.getOrDefault(false)
+            }
+            val nightIndices = indices.filter { index ->
+                runCatching {
+                    val hour = java.time.Instant.parse(temperatures[index].validTime)
+                        .atZone(java.time.ZoneId.systemDefault()).hour
+                    hour !in 6..17
+                }.getOrDefault(false)
+            }
+            val dayValues = (dayIndices.ifEmpty { indices }).map { temperatures[it].value }
+            val nightValues = (nightIndices.ifEmpty { indices }).map { temperatures[it].value }
+            val rain = dailyPrecipitation[entry.key]?.value
+            val rainLabel = when {
+                rain == null -> "Осадки: —"
+                rain < 0.05 -> "0 мм"
+                else -> "💧 %.1f мм".format(rain)
+            }
+            Column(
+                Modifier.width(112.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 9.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    if (dayIndex == 0) "Сегодня" else formatForecastDate(temperatures[indices.first()].validTime),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Text("ДЕНЬ", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
+                Text(iconFor(dayIndices.ifEmpty { indices }, true), fontSize = 25.sp)
+                Text(
+                    (dayValues.maxOrNull()?.roundToInt()?.toString() ?: "—") + "°",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f))
+                Text("НОЧЬ", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
+                Text(iconFor(nightIndices.ifEmpty { indices }, false), fontSize = 23.sp)
+                Text(
+                    (nightValues.minOrNull()?.roundToInt()?.toString() ?: "—") + "°",
+                    fontSize = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .8f)
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    rainLabel,
+                    fontSize = 10.sp,
+                    color = Color(0xFF65BCE8),
+                    maxLines = 1
                 )
             }
         }
