@@ -1149,7 +1149,7 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
                     val weekday = date?.format(java.time.format.DateTimeFormatter.ofPattern("EEE", Locale("ru")))?.replaceFirstChar { it.uppercase(Locale("ru")) } ?: "—"
                     val dateLabel = date?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale("ru"))) ?: entry.key
                     Column(
-                        Modifier.weight(1f).height(120.dp)
+                        Modifier.weight(1f).height(128.dp)
                             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(11.dp))
                             .padding(horizontal = 1.dp, vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
