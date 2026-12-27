@@ -1221,48 +1221,81 @@ private fun CurrentWeatherCard(forecast: WeatherForecast?, loading: Boolean, err
     val dew = forecast?.at("dewpoint_2m")
     val humidity = forecast?.at("humidity_percent")
     val gust = forecast?.at("wind_gust_10m")
-    val sourceLabel = when {
+    val rain = forecast?.at("precipitation_3h_mm")
+    val type = forecast?.at("precipitation_type")?.typeName.orEmpty().lowercase()
+    val cloudValue = cloud?.value ?: 60.0
+    val icon = when {
+        type.contains("снег") -> "❄️"
+        type.contains("дожд") || type.contains("лив") || (rain?.value ?: 0.0) >= 0.1 -> "🌧️"
+        cloudValue <= 25.0 -> "☀️"
+        cloudValue <= 65.0 -> "🌤️"
+        else -> "☁️"
+    }
+    val description = when {
+        loading -> "Загрузка…"
+        error != null -> "Нет данных"
+        type.contains("снег") -> "Снег"
+        type.contains("дожд") || type.contains("лив") -> "Дождь"
+        cloudValue <= 25.0 -> "Ясно"
+        cloudValue <= 65.0 -> "Переменная\nоблачность"
+        else -> "Облачно"
+    }
+    val directionText = direction?.let { windDirectionName(it.value) } ?: "—"
+    val source = when {
         forecast?.source?.contains("icon", true) == true && forecast.source.contains("ecmwf", true) -> "ICON-RU + ECMWF"
         forecast?.source?.contains("ecmwf", true) == true -> "ECMWF"
         forecast?.source?.contains("icon", true) == true -> "ICON-RU"
         else -> "Прогноз"
     }
-    val directionLabel = direction?.let { windDirectionName(it.value) } ?: "—"
     SectionCard {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(temp?.let { it.value.roundToInt().toString() + "°" } ?: "—°", fontSize = 58.sp, fontWeight = FontWeight.Light)
-            Icon(Icons.Default.Cloud, null, tint = SkyBlue, modifier = Modifier.size(38.dp))
-            Text(when {
-                loading -> "Загрузка…"
-                error != null -> "Ошибка прогноза"
-                temp != null -> sourceLabel
-                else -> "Нет данных"
-            }, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Row(Modifier.fillMaxWidth().heightIn(min = 188.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(0.92f).padding(end = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(temp?.let { it.value.roundToInt().toString() + "°" } ?: "—°", fontSize = 54.sp, fontWeight = FontWeight.Light, maxLines = 1)
+                Text(icon, fontSize = 58.sp)
+                Text(description, fontSize = 13.sp, lineHeight = 16.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Medium)
+            }
+            Box(Modifier.width(1.dp).height(178.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .22f)))
+            Column(Modifier.weight(1.28f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Metric("Влажность", humidity?.let { it.value.toInt().toString() + "%" } ?: "—")
+                Metric("Облачность", cloud?.let { it.value.toInt().toString() + "%" } ?: "—")
+                Metric("Ветер", wind?.let { directionText + ", " + "%.0f".format(it.value) + " м/с" } ?: "—")
+                Metric("Порывы", gust?.let { "%.0f".format(it.value) + " м/с" } ?: "—")
+                Metric("Давление", pressure?.let { it.value.toInt().toString() + " гПа" } ?: "—")
+                Metric("Точка росы", dew?.let { it.value.toInt().toString() + "°" } ?: "—")
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Metric("Облачность", cloud?.let { it.value.toInt().toString() + " %" } ?: "—")
-            Metric("Влажность", humidity?.let { it.value.toInt().toString() + " %" } ?: "—")
-            Metric("Точка росы", dew?.let { it.value.toInt().toString() + " °C" } ?: "—")
-            Metric("Ветер", wind?.let { "%.1f".format(it.value) + " м/с" } ?: "—")
-            Metric("Направление", directionLabel)
-            Metric("Порывы", gust?.let { "%.1f".format(it.value) + " м/с" } ?: "—")
-            Metric("Давление", pressure?.let { it.value.toInt().toString() + " гПа" } ?: "—")
-        }
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
-        Text(
-            when {
-                error != null -> "Не удалось загрузить: " + error
-                forecast != null -> "Данные сервера · " + formatForecastTime(temp?.validTime ?: forecast.generatedAt)
-                else -> "Ожидание координат и загрузка прогноза"
-            },
-            Modifier.padding(top = 9.dp), fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f)
-        )
+        Text(if (error != null) "Не удалось загрузить: " + error else if (forecast != null) source + " · обновлено " + formatForecastTime(temp?.validTime ?: forecast.generatedAt) else "Ожидание координат и загрузка прогноза", Modifier.fillMaxWidth().padding(top = 2.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
 
+@Composable
+private fun HourlyForecastCard(forecast: WeatherForecast?, loading: Boolean) {
+    val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
+    val now = java.time.Instant.now()
+    val limit = now.plusSeconds(72 * 60 * 60L)
+    val points = temperatures.withIndex().filter { (_, point) -> runCatching { val instant = java.time.Instant.parse(point.validTime); !instant.isBefore(now.minusSeconds(3 * 60 * 60L)) && !instant.isAfter(limit) }.getOrDefault(false) }
+    SectionCard(title = "Почасовой прогноз") {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+            points.forEachIndexed { displayIndex, indexed ->
+                val index = indexed.index
+                val point = indexed.value
+                val rain = forecast?.at("precipitation_3h_mm", index)?.value ?: 0.0
+                val kind = forecast?.at("precipitation_type", index)?.typeName.orEmpty().lowercase()
+                val clouds = forecast?.at("cloud_cover", index)?.value ?: 60.0
+                val icon = when { kind.contains("снег") -> "❄️"; kind.contains("дожд") || kind.contains("лив") || rain >= 0.1 -> "🌧️"; clouds <= 25.0 -> "☀️"; clouds <= 65.0 -> "🌤️"; else -> "☁️" }
+                Column(Modifier.width(66.dp).padding(horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(formatForecastTime(point.validTime), fontSize = 12.sp, maxLines = 1)
+                    Text(icon, fontSize = 25.sp)
+                    Text(point.value.roundToInt().toString() + "°", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (rain >= 0.1) "%.1f мм".format(rain) else "—", fontSize = 10.sp, color = if (rain >= 0.1) SkyBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = .48f), maxLines = 1)
+                }
+                if (displayIndex < points.lastIndex) Box(Modifier.width(1.dp).height(76.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .10f)))
+            }
+            if (points.isEmpty()) Text(if (loading) "Загружаем прогноз…" else "Нет данных")
+        }
+    }
+}
 @Composable
 private fun Metric(label: String, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
