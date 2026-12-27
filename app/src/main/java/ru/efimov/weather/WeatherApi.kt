@@ -23,7 +23,20 @@ data class CurrentObservation(
     val lastUpdated: String?,
     val lastUpdatedEpoch: Long,
     val fetchedAt: String?,
-    val source: String = "WeatherAPI"
+    val source: String = "WeatherAPI",
+    val feelsLikeC: Double? = null,
+    val windSpeedMs: Double? = null,
+    val windDirection: String? = null,
+    val windGustMs: Double? = null,
+    val precipitationMm: Double? = null,
+    val humidityPercent: Int? = null,
+    val cloudPercent: Int? = null,
+    val pressureHpa: Double? = null,
+    val dewpointC: Double? = null,
+    val visibilityKm: Double? = null,
+    val uv: Double? = null,
+    val conditionText: String? = null,
+    val isDay: Boolean? = null
 ) {
     fun isFresh(nowEpochSeconds: Long = System.currentTimeMillis() / 1000L): Boolean =
         lastUpdatedEpoch > 0L && nowEpochSeconds >= lastUpdatedEpoch &&
@@ -42,6 +55,12 @@ data class WeatherForecast(val generatedAt: String, val cycle: String, val field
                 .getOrDefault(Long.MAX_VALUE)
         }
 }
+
+private fun JSONObject.optionalDouble(name: String): Double? =
+    if (!has(name) || isNull(name)) null else optDouble(name).takeIf { it.isFinite() }
+
+private fun JSONObject.optionalInt(name: String): Int? =
+    if (!has(name) || isNull(name)) null else optInt(name)
 
 object WeatherApi {
     private const val TAG = "WeatherApi"
@@ -164,7 +183,20 @@ object WeatherApi {
                     lastUpdated = json.optString("last_updated").takeIf { it.isNotBlank() && it != "null" },
                     lastUpdatedEpoch = json.optLong("last_updated_epoch"),
                     fetchedAt = json.optString("fetched_at").takeIf { it.isNotBlank() && it != "null" },
-                    source = json.optString("source", "WeatherAPI")
+                    source = json.optString("source", "WeatherAPI"),
+                    feelsLikeC = json.optionalDouble("feels_like_c"),
+                    windSpeedMs = json.optionalDouble("wind_speed_ms"),
+                    windDirection = json.optString("wind_direction").takeIf { it.isNotBlank() && it != "null" },
+                    windGustMs = json.optionalDouble("wind_gust_ms"),
+                    precipitationMm = json.optionalDouble("precipitation_mm"),
+                    humidityPercent = json.optionalInt("humidity_percent"),
+                    cloudPercent = json.optionalInt("cloud_percent"),
+                    pressureHpa = json.optionalDouble("pressure_hpa"),
+                    dewpointC = json.optionalDouble("dewpoint_c"),
+                    visibilityKm = json.optionalDouble("visibility_km"),
+                    uv = json.optionalDouble("uv"),
+                    conditionText = json.optString("condition_text").takeIf { it.isNotBlank() && it != "null" },
+                    isDay = if (json.isNull("is_day") || !json.has("is_day")) null else json.optInt("is_day") == 1
                 )
                 WeatherDiagnostics.add(
                     "ФАКТИЧЕСКАЯ ТЕМПЕРАТУРА ПОЛУЧЕНА: ${observation.temperatureC}°C; " +
