@@ -11,9 +11,6 @@ import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class WeatherWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -85,7 +82,6 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             views.setInt(R.id.widget_divider, "setBackgroundColor", if (widgetTone < 50) 0xFFB7BEC5.toInt() else 0xFF42464D.toInt())
             val temp = forecast?.at("temperature_2m")
             views.setTextViewText(R.id.widget_location, place)
-            views.setTextViewText(R.id.widget_updated_at, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
             views.setTextViewText(R.id.widget_updated_at, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
             views.setTextViewText(R.id.widget_temperature, temp?.let { "${it.value.roundToInt()}°" } ?: "—°")
             val wind = forecast?.at("wind_speed_10m")
