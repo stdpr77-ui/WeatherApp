@@ -118,7 +118,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_temperature, primaryText)
             views.setTextColor(R.id.widget_conditions, secondaryText)
             views.setInt(R.id.widget_divider, "setBackgroundColor", if (widgetTone < 50) 0xFFB7BEC5.toInt() else 0xFF42464D.toInt())
-            val temp = forecast?.at("temperature_2m")
+            val temp = forecast?.atNearest("temperature_2m")
             views.setTextViewText(R.id.widget_location, place)
             views.setTextViewText(R.id.widget_updated_at, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
             views.setTextViewText(R.id.widget_temperature, temp?.let { "${it.value.roundToInt()}°" } ?: "—°")
