@@ -1171,7 +1171,18 @@ private fun HomeScreen(
                 SectionCard(title = "Прогноз на ближайшие часы · шаг 3 часа") {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         val points = forecast?.fields?.get("temperature_2m").orEmpty()
-                        points.forEachIndexed { i, point ->
+                        val now = java.time.Instant.now()
+                        val forecastLimit = now.plusSeconds(72 * 60 * 60L)
+                        points.withIndex()
+                            .filter { (_, point) ->
+                                try {
+                                    val valid = java.time.Instant.parse(point.validTime)
+                                    !valid.isBefore(now.minusSeconds(3 * 60 * 60L)) && !valid.isAfter(forecastLimit)
+                                } catch (_: Exception) { false }
+                            }
+                            .forEach { indexedPoint ->
+                            val i = indexedPoint.index
+                            val point = indexedPoint.value
                             val rain = forecast?.at("precipitation_3h_mm", i)?.value ?: 0.0
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(formatForecastTime(point.validTime), fontSize = 12.sp)
