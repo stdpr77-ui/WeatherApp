@@ -142,6 +142,14 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
             WeatherDiagnostics.add("Фоновое обновление: прогноз получен; source=${forecast.source}.")
             WeatherCache.save(context, "gps", forecast)
             WeatherDiagnostics.add("Фоновое обновление: прогноз сохранён в локальный GPS-кэш.")
+            try {
+                val current = WeatherApi.fetchCurrent(lat, lon)
+                WeatherCurrentCache.save(context, "gps", current)
+                WeatherDiagnostics.add("Фоновое обновление: фактическая GPS-температура сохранена; свежесть=${current.isFresh()}.")
+            } catch (e: Exception) {
+                WeatherDiagnostics.add("Фоновое обновление: WeatherAPI GPS недоступен; сохранённый результат/прогноз остаётся резервом: ${e.message}")
+                Log.w(TAG, "Не удалось обновить фактическую GPS-температуру: ${e.message}")
+            }
             if (lat != oldLat || lon != oldLon) {
                 prefs.edit()
                     .putLong("last_lat_bits", java.lang.Double.doubleToRawLongBits(lat))
@@ -181,6 +189,13 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                             ?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("[A-Z]{2}")) }
                         val favoriteForecast = WeatherApi.fetch(context, favoriteLat, favoriteLon, favoriteCountry)
                         WeatherCache.save(context, "favorite:$place", favoriteForecast)
+                        try {
+                            val current = WeatherApi.fetchCurrent(favoriteLat, favoriteLon)
+                            WeatherCurrentCache.save(context, "favorite:$place", current)
+                            WeatherDiagnostics.add("Избранное «$place»: фактическая температура сохранена; свежесть=${current.isFresh()}.")
+                        } catch (currentError: Exception) {
+                            WeatherDiagnostics.add("Избранное «$place»: WeatherAPI недоступен; используем сохранённое значение/прогноз: ${currentError.message}")
+                        }
                         WeatherDiagnostics.add("Избранное «$place»: прогноз обновлён; source=${favoriteForecast.source}.")
                     } catch (e: Exception) {
                         WeatherDiagnostics.add("Избранное «$place»: ошибка обновления ${e.javaClass.simpleName}: ${e.message ?: "без сообщения"}; прежний кэш сохранён.")
