@@ -1177,6 +1177,7 @@ private fun HomeScreen(
 }
 
 
+// Shared horizontal day/night forecast cards for GPS and favorite locations.
 @Composable
 private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
     val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
