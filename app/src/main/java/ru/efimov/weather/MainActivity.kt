@@ -881,49 +881,9 @@ private fun FavoritesScreen(
             ) {
                 Text(activeFavorite, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 CurrentWeatherCard(cached, cached == null, null)
-                SectionCard(title = "Ближайшие осадки") {
-                    val rain = cached?.at("precipitation_3h_mm")
-                    val kind = cached?.at("precipitation_type")?.typeName
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if ((rain?.value ?: 0.0) > 0.0) "🌧" else "☁", fontSize = 30.sp)
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                rain?.let { "%.1f".format(it.value) + " мм за 3 часа" }
-                                    ?: if (cached == null) "Загружаем прогноз…" else "Нет данных об осадках",
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                kind ?: "Тип осадков не указан",
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f),
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-                SectionCard(title = "Прогноз на ближайшие часы · шаг 3 часа") {
-                    val temperatures = cached?.fields?.get("temperature_2m").orEmpty()
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp)
-                    ) {
-                        temperatures.forEachIndexed { index, point ->
-                            val rain = cached?.at("precipitation_3h_mm", index)?.value ?: 0.0
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(formatForecastTime(point.validTime), fontSize = 12.sp)
-                                Text(if (rain > 0.1) "🌧" else "☁", fontSize = 23.sp)
-                                Text(point.value.roundToInt().toString() + "°", fontWeight = FontWeight.SemiBold)
-                                Text("%.1f".format(rain) + " мм", fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
-                            }
-                        }
-                        if (temperatures.isEmpty()) {
-                            Text(if (cached == null) "Загружаем прогноз…" else "Нет данных")
-                        }
-                    }
-                }
-                SectionCard(title = "Прогноз по дням · доступный период") {
-                    DailyForecastStrip(cached, loading = false)
+                HourlyForecastCard(cached, loading = cached == null)
+                SectionCard(title = "Прогноз на 10 дней") {
+                    DailyForecastStrip(cached, loading = cached == null)
                 }
                 Text(
                     "Смахните влево или вправо для другого города",
@@ -1129,47 +1089,8 @@ private fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CurrentWeatherCard(forecast, forecastLoading, forecastError)
-                SectionCard(title = "Ближайшие осадки") {
-                    val rain = forecast?.at("precipitation_3h_mm")
-                    val kind = forecast?.at("precipitation_type")?.typeName
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if ((rain?.value ?: 0.0) > 0.0) "🌧" else "☁", fontSize = 30.sp)
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(if (rain != null) "%.1f".format(rain.value) + " мм за 3 часа" else "Нет данных об осадках",
-                                fontWeight = FontWeight.Medium)
-                            Text(kind ?: "Тип осадков не указан", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f), fontSize = 12.sp)
-                        }
-                    }
-                }
-                SectionCard(title = "Прогноз на ближайшие часы · шаг 3 часа") {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        val points = forecast?.fields?.get("temperature_2m").orEmpty()
-                        val now = java.time.Instant.now()
-                        val forecastLimit = now.plusSeconds(72 * 60 * 60L)
-                        points.withIndex()
-                            .filter { (_, point) ->
-                                try {
-                                    val valid = java.time.Instant.parse(point.validTime)
-                                    !valid.isBefore(now.minusSeconds(3 * 60 * 60L)) && !valid.isAfter(forecastLimit)
-                                } catch (_: Exception) { false }
-                            }
-                            .forEach { indexedPoint ->
-                            val i = indexedPoint.index
-                            val point = indexedPoint.value
-                            val rain = forecast?.at("precipitation_3h_mm", i)?.value ?: 0.0
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(formatForecastTime(point.validTime), fontSize = 12.sp)
-                                Text(if (rain > 0.1) "🌧" else "☁", fontSize = 23.sp)
-                                Text(point.value.roundToInt().toString() + "°", fontWeight = FontWeight.SemiBold)
-                                Text("%.1f".format(rain) + " мм", fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
-                            }
-                        }
-                        if (points.isEmpty()) Text(if (forecastLoading) "Загружаем прогноз…" else "Нет данных")
-                    }
-                }
-                SectionCard(title = "Прогноз по дням · доступный период") {
+                HourlyForecastCard(forecast, loading = forecast == null && forecastLoading)
+                SectionCard(title = "Прогноз на 10 дней") {
                     DailyForecastStrip(forecast, loading = forecast == null && forecastLoading)
                 }
                 Spacer(Modifier.height(2.dp))
