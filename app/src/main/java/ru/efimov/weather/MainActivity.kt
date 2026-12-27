@@ -238,6 +238,19 @@ private fun WeatherApp() {
         } catch (_: Exception) { null }
     }
 
+    suspend fun coordinatesForFavorite(place: String): Location? {
+        val storedGps = prefs.getString("favorite_gps_coords:$place", null)?.split(",")
+        if (storedGps?.size == 2) {
+            return runCatching {
+                Location("favorite").apply {
+                    latitude = storedGps[0].toDouble()
+                    longitude = storedGps[1].toDouble()
+                }
+            }.getOrNull()
+        }
+        return geocodePlace(place)
+    }
+
     suspend fun findPlaces(query: String): List<String> = withContext(Dispatchers.IO) {
         try {
             if (!Geocoder.isPresent()) return@withContext emptyList()
@@ -534,7 +547,7 @@ private fun WeatherApp() {
             }
             if (favoriteForecasts[place] != null) continue
             try {
-                val coords = geocodePlace(place) ?: continue
+                val coords = coordinatesForFavorite(place) ?: continue
                 val country = withTimeoutOrNull(8000L) { resolveCoordinates(coords.latitude, coords.longitude) }?.second
                 val result = WeatherApi.fetch(context, coords.latitude, coords.longitude, country)
                 favoriteForecasts[place] = result
@@ -603,7 +616,29 @@ private fun WeatherApp() {
                     onDiagnosticsClick = { diagnosticsOpen = true },
                     forecast = forecast,
                     forecastLoading = forecastLoading,
-                    forecastError = forecastError
+                    forecastError = forecastError,
+                    isCurrentLocationFavorite = gpsLocationLabel in favorites,
+                    onAddCurrentLocation = {
+                        val coordinates = gpsCoordinates ?: selectedCoordinates
+                        if (coordinates != null) {
+                            val baseName = cleanPlaceName(gpsLocationLabel) ?: cleanPlaceName(locationLabel) ?: "Моё местоположение"
+                            val place = if (baseName in favorites) "$baseName · GPS" else baseName
+                            if (place !in favorites) {
+                                prefs.edit()
+                                    .putString("favorite_gps_coords:$place", "${coordinates.first},${coordinates.second}")
+                                    .putString("favorite_gps_country:$place", gpsCountryCode ?: selectedCountryCode)
+                                    .apply()
+                                saveFavorites(favorites + place)
+                                gpsForecast?.let {
+                                    favoriteForecasts[place] = it
+                                    WeatherCache.save(context, "favorite:$place", it)
+                                }
+                                Toast.makeText(context, "Добавлено в избранное: $place", Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            Toast.makeText(context, "Сначала дождитесь определения местоположения", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 )
                 0 -> GraphsScreen(Modifier.padding(padding), forecast)
                 else -> FavoritesScreen(
@@ -628,7 +663,7 @@ private fun WeatherApp() {
                             val place = favorites[next]
                             activeFavorite = place
                             scope.launch {
-                                val coords = geocodePlace(place)
+                                val coords = coordinatesForFavorite(place)
                                 if (coords != null) {
                                     val resolved = withTimeoutOrNull(8000L) { resolveCoordinates(coords.latitude, coords.longitude) }
                                     selectedCountryCode = resolved?.second?.uppercase(Locale.ROOT)
@@ -648,7 +683,7 @@ private fun WeatherApp() {
                         locationLabel = place
                         prefs.edit().putString("last_location_label", place).apply()
                         scope.launch {
-                            val coords = geocodePlace(place)
+                            val coords = coordinatesForFavorite(place)
                             if (coords != null) {
                                 Log.i("WeatherLocation", "Выбрано сохранённое место «$place»: lat=${coords.latitude} lon=${coords.longitude}")
                                 val resolved = withTimeoutOrNull(8000L) { resolveCoordinates(coords.latitude, coords.longitude) }
@@ -1033,6 +1068,8 @@ private fun FavoritesScreen(
 private fun HomeScreen(
     modifier: Modifier = Modifier,
     locationLabel: String,
+    isCurrentLocationFavorite: Boolean = false,
+    onAddCurrentLocation: () -> Unit = {},
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -1099,7 +1136,11 @@ private fun HomeScreen(
                     .padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                CurrentWeatherCard(forecast, forecastLoading, forecastError)
+                CurrentWeatherCard(
+                    forecast, forecastLoading, forecastError,
+                    isFavorite = isCurrentLocationFavorite,
+                    onAddToFavorites = onAddCurrentLocation
+                )
                 HourlyForecastCard(forecast, loading = forecast == null && forecastLoading)
                 SectionCard(title = "Прогноз на 10 дней") {
                     DailyForecastStrip(forecast, loading = forecast == null && forecastLoading)
@@ -1196,7 +1237,13 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
     }
 }
 @Composable
-private fun CurrentWeatherCard(forecast: WeatherForecast?, loading: Boolean, error: String?) {
+private fun CurrentWeatherCard(
+    forecast: WeatherForecast?,
+    loading: Boolean,
+    error: String?,
+    isFavorite: Boolean = false,
+    onAddToFavorites: (() -> Unit)? = null
+) {
     val temp = forecast?.atNearest("temperature_2m")
     val wind = forecast?.at("wind_speed_10m")
     val direction = forecast?.at("wind_direction_10m")
@@ -1249,7 +1296,26 @@ private fun CurrentWeatherCard(forecast: WeatherForecast?, loading: Boolean, err
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
-        Text(if (error != null) "Не удалось загрузить: " + error else if (forecast != null) source + " · обновлено " + formatForecastTime(temp?.validTime ?: forecast.generatedAt) else "Ожидание координат и загрузка прогноза", Modifier.fillMaxWidth().padding(top = 2.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        Row(Modifier.fillMaxWidth().padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onAddToFavorites != null) {
+                TextButton(
+                    onClick = onAddToFavorites,
+                    enabled = !isFavorite,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                ) {
+                    Text(if (isFavorite) "✓ В избранном" else "☆ Добавить в избранное", fontSize = 10.sp, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (error != null) "Не удалось загрузить: " + error
+                else if (forecast != null) source + " · обновлено " + formatForecastTime(temp?.validTime ?: forecast.generatedAt)
+                else "Ожидание координат и загрузка прогноза",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.End
+            )
+        }
     }
 }
 
