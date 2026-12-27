@@ -1255,7 +1255,7 @@ private fun HourlyForecastCard(forecast: WeatherForecast?, loading: Boolean) {
     val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
     val now = java.time.Instant.now()
     val limit = now.plusSeconds(72 * 60 * 60L)
-    val points = temperatures.withIndex().filter { (_, point) -> runCatching { val instant = java.time.Instant.parse(point.validTime); !instant.isBefore(now) && !instant.isAfter(limit) }.getOrDefault(false) }
+    val points = temperatures.withIndex().filter { (_, point) -> runCatching { val instant = java.time.Instant.parse(point.validTime); !instant.isBefore(now.minusSeconds(3 * 60 * 60L)) && !instant.isAfter(limit) }.getOrDefault(false) }
     SectionCard(title = "Почасовой прогноз") {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
             points.forEachIndexed { displayIndex, indexed ->
