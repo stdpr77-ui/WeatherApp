@@ -1189,7 +1189,7 @@ private fun HomeScreen(
 @Composable
 private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
     val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
-    val groupedDays = temperatures.indices.groupBy { temperatures[it].validTime.take(10) }.entries.take(5)
+    val groupedDays = temperatures.indices.groupBy { temperatures[it].validTime.take(10) }.entries.take(10)
     val dailyPrecipitation = forecast?.fields?.get("precipitation_daily_mm").orEmpty()
         .associateBy { it.date ?: it.validTime.take(10) }
     val clouds = forecast?.fields?.get("cloud_cover").orEmpty()
