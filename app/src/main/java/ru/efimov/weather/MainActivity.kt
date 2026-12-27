@@ -989,7 +989,7 @@ private fun FavoritesScreen(
                                         maxLines = 1
                                     )
                                     Text(
-                                        activeForecasts[place]?.at("temperature_2m")?.let { it.value.toInt().toString() + "°" } ?: "—°",
+                                        activeForecasts[place]?.atNearest("temperature_2m")?.let { it.value.roundToInt().toString() + "°" } ?: "—°",
                                         fontSize = 32.sp,
                                         fontWeight = FontWeight.Light,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.End
