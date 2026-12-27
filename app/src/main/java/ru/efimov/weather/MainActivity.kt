@@ -1157,13 +1157,13 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
                     ) {
                         Text(if (rowIndex == 0 && columnIndex == 0) "Сегодня" else weekday, fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(dateLabel, fontSize = 9.sp, lineHeight = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
-                        Text(icon, fontSize = 18.sp, lineHeight = 20.sp, maxLines = 1)
+                        Text(icon, fontSize = 20.sp, lineHeight = 22.sp, maxLines = 1)
+                        Text(max?.let { "$it°" } ?: "—°", fontSize = 13.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(min?.let { "$it°" } ?: "—°", fontSize = 11.sp, lineHeight = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                             Text(precipitationMark(types.firstOrNull { it.validTime.take(10) == entry.key }?.typeName), fontSize = 9.sp, lineHeight = 10.sp, maxLines = 1)
                             Text(precipitation?.let { "%.1f".format(it) + " мм" } ?: "— мм", fontSize = 9.sp, lineHeight = 10.sp, color = SkyBlue, maxLines = 1)
                         }
-                        Text(max?.let { "$it°" } ?: "—°", fontSize = 13.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(min?.let { "$it°" } ?: "—°", fontSize = 11.sp, lineHeight = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
                     }
                 }
                 repeat(5 - rowDays.size) { Spacer(Modifier.weight(1f)) }
