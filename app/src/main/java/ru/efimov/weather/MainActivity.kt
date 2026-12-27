@@ -617,7 +617,7 @@ private fun WeatherApp() {
                     forecast = forecast,
                     forecastLoading = forecastLoading,
                     forecastError = forecastError,
-                    isCurrentLocationFavorite = gpsLocationLabel in favorites,
+                    isCurrentLocationFavorite = gpsLocationLabel in favorites || (gpsLocationLabel + " · GPS") in favorites,
                     onAddCurrentLocation = {
                         val coordinates = gpsCoordinates ?: selectedCoordinates
                         if (coordinates != null) {
