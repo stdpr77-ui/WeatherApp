@@ -1110,107 +1110,36 @@ private fun HomeScreen(
 @Composable
 private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
     val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
-    val groupedDays = temperatures.indices.groupBy { temperatures[it].validTime.take(10) }.entries.take(10)
-    val dailyPrecipitation = forecast?.fields?.get("precipitation_daily_mm").orEmpty()
-        .associateBy { it.date ?: it.validTime.take(10) }
+    val days = temperatures.indices.groupBy { temperatures[it].validTime.take(10) }.entries.take(10)
+    val dailyRain = forecast?.fields?.get("precipitation_daily_mm").orEmpty().associateBy { it.date ?: it.validTime.take(10) }
     val clouds = forecast?.fields?.get("cloud_cover").orEmpty()
-    val intervalPrecipitation = forecast?.fields?.get("precipitation_3h_mm").orEmpty()
-    val precipitationTypes = forecast?.fields?.get("precipitation_type").orEmpty()
-
-    fun iconFor(indices: List<Int>, day: Boolean): String {
-        val cloudValues = indices.mapNotNull { clouds.getOrNull(it)?.value }
-        val cloud = cloudValues.takeIf { it.isNotEmpty() }?.average() ?: 60.0
-        val hasSnow = indices.any { precipitationTypes.getOrNull(it)?.typeName.orEmpty().contains("снег", true) }
-        val hasRain = indices.any {
-            (intervalPrecipitation.getOrNull(it)?.value ?: 0.0) >= 0.1 ||
-                precipitationTypes.getOrNull(it)?.typeName.orEmpty().let { type ->
-                    type.contains("дожд", true) || type.contains("лив", true)
-                }
-        }
-        return when {
-            hasSnow -> "❄️"
-            hasRain -> "🌧️"
-            day && cloud <= 25.0 -> "☀️"
-            day && cloud <= 65.0 -> "🌤️"
-            !day && cloud <= 25.0 -> "🌙"
-            !day && cloud <= 65.0 -> "🌙☁️"
-            else -> "☁️"
-        }
-    }
-
-    if (groupedDays.isEmpty()) {
-        Text(if (loading) "Загружаем прогноз…" else "Нет данных")
-        return
-    }
-
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        groupedDays.forEachIndexed { dayIndex, entry ->
+    val rain3h = forecast?.fields?.get("precipitation_3h_mm").orEmpty()
+    val types = forecast?.fields?.get("precipitation_type").orEmpty()
+    if (days.isEmpty()) { Text(if (loading) "Загружаем прогноз…" else "Нет данных"); return }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        days.forEachIndexed { dayIndex, entry ->
             val indices = entry.value
-            val dayIndices = indices.filter { index ->
-                runCatching {
-                    val hour = java.time.Instant.parse(temperatures[index].validTime)
-                        .atZone(java.time.ZoneId.systemDefault()).hour
-                    hour in 6..17
-                }.getOrDefault(false)
-            }
-            val nightIndices = indices.filter { index ->
-                runCatching {
-                    val hour = java.time.Instant.parse(temperatures[index].validTime)
-                        .atZone(java.time.ZoneId.systemDefault()).hour
-                    hour !in 6..17
-                }.getOrDefault(false)
-            }
-            val dayValues = (dayIndices.ifEmpty { indices }).map { temperatures[it].value }
-            val nightValues = (nightIndices.ifEmpty { indices }).map { temperatures[it].value }
-            val rain = dailyPrecipitation[entry.key]?.value
-            val rainLabel = when {
-                rain == null -> "Осадки: —"
-                rain < 0.05 -> "0 мм"
-                else -> "💧 %.1f мм".format(rain)
-            }
-            Column(
-                Modifier.width(112.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 9.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    if (dayIndex == 0) "Сегодня" else formatForecastDate(temperatures[indices.first()].validTime),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-                Text("ДЕНЬ", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
-                Text(iconFor(dayIndices.ifEmpty { indices }, true), fontSize = 25.sp)
-                Text(
-                    (dayValues.maxOrNull()?.roundToInt()?.toString() ?: "—") + "°",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f))
-                Text("НОЧЬ", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
-                Text(iconFor(nightIndices.ifEmpty { indices }, false), fontSize = 23.sp)
-                Text(
-                    (nightValues.minOrNull()?.roundToInt()?.toString() ?: "—") + "°",
-                    fontSize = 17.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .8f)
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    rainLabel,
-                    fontSize = 10.sp,
-                    color = Color(0xFF65BCE8),
-                    maxLines = 1
-                )
+            val daytime = indices.filter { i -> runCatching { java.time.Instant.parse(temperatures[i].validTime).atZone(java.time.ZoneId.systemDefault()).hour in 6..17 }.getOrDefault(false) }
+            val nighttime = indices.filter { i -> runCatching { java.time.Instant.parse(temperatures[i].validTime).atZone(java.time.ZoneId.systemDefault()).hour !in 6..17 }.getOrDefault(false) }
+            val daySet = daytime.ifEmpty { indices }
+            val nightSet = nighttime.ifEmpty { indices }
+            val cloud = daySet.mapNotNull { clouds.getOrNull(it)?.value }.average().takeIf { it.isFinite() } ?: 60.0
+            val kind = indices.mapNotNull { types.getOrNull(it)?.typeName }.joinToString(" ").lowercase()
+            val wet = kind.contains("дожд") || kind.contains("лив") || indices.any { (rain3h.getOrNull(it)?.value ?: 0.0) >= 0.1 }
+            val icon = when { kind.contains("снег") -> "❄️"; wet -> "🌧️"; cloud <= 25.0 -> "☀️"; cloud <= 65.0 -> "🌤️"; else -> "☁️" }
+            val max = daySet.map { temperatures[it].value }.maxOrNull()?.roundToInt()
+            val min = nightSet.map { temperatures[it].value }.minOrNull()?.roundToInt()
+            val precipitation = dailyRain[entry.key]?.value ?: 0.0
+            Column(Modifier.width(59.dp).padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(if (dayIndex == 0) "Сегодня" else formatForecastDate(temperatures[indices.first()].validTime), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(icon, fontSize = 23.sp)
+                Text(max?.let { "$it°" } ?: "—°", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(min?.let { "$it°" } ?: "—°", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f))
+                if (precipitation >= 0.1) Text("💧%.1f".format(precipitation), fontSize = 9.sp, color = SkyBlue, maxLines = 1)
             }
         }
     }
 }
-
 @Composable
 private fun CurrentWeatherCard(forecast: WeatherForecast?, loading: Boolean, error: String?) {
     val temp = forecast?.at("temperature_2m")
