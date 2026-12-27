@@ -21,7 +21,7 @@ object WeatherDiagnostics {
             .getString(KEY_ENTRIES, null)
         if (!saved.isNullOrBlank()) {
             entries.clear()
-            entries.addAll(saved.lineSequence().takeLast(MAX_ENTRIES).toList())
+            entries.addAll(saved.lines().takeLast(MAX_ENTRIES))
         }
     }
 
