@@ -13,15 +13,38 @@ import java.util.Date
 import java.util.Locale
 
 class WeatherWidgetProvider : AppWidgetProvider() {
+    override fun onEnabled(context: Context) {
+        WeatherDiagnostics.initialize(context)
+        WeatherDiagnostics.add("Виджет: Android сообщил о добавлении первого экземпляра на рабочий стол.")
+        super.onEnabled(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        WeatherDiagnostics.initialize(context)
+        WeatherDiagnostics.add("Виджет: удалён последний экземпляр с рабочего стола.")
+        super.onDisabled(context)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        WeatherDiagnostics.initialize(context)
+        WeatherDiagnostics.add("Виджет: удалены экземпляры; IDs=${appWidgetIds.joinToString()}.")
+        super.onDeleted(context, appWidgetIds)
+    }
+
     override fun onReceive(context: Context, intent: Intent?) {
+        WeatherDiagnostics.initialize(context)
+        WeatherDiagnostics.add("Виджет: получено системное событие action=${intent?.action ?: "null"}.")
         super.onReceive(context, intent)
         if (intent?.action == ACTION_REFRESH) {
+            WeatherDiagnostics.add("Виджет: нажатие кнопки обновления; запускаем ручную задачу WorkManager.")
             showRefreshPressed(context)
             WeatherRefreshScheduler.refreshNow(context)
         }
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        WeatherDiagnostics.initialize(context)
+        WeatherDiagnostics.add("Виджет: onUpdate; Android запросил обновление экземпляров IDs=${ids.joinToString()}.")
         ids.forEach { updateOne(context, manager, it) }
     }
 
@@ -29,9 +52,12 @@ class WeatherWidgetProvider : AppWidgetProvider() {
         const val ACTION_REFRESH = "ru.efimov.weather.ACTION_WIDGET_REFRESH"
 
         fun updateAll(context: Context) {
+            WeatherDiagnostics.initialize(context)
             val manager = AppWidgetManager.getInstance(context)
             val component = ComponentName(context, WeatherWidgetProvider::class.java)
-            manager.getAppWidgetIds(component).forEach { updateOne(context, manager, it) }
+            val ids = manager.getAppWidgetIds(component)
+            WeatherDiagnostics.add("Виджет: updateAll вызван; найдено экземпляров=${ids.size}, IDs=${ids.joinToString()}.")
+            ids.forEach { updateOne(context, manager, it) }
         }
 
         private fun showRefreshPressed(context: Context) {
@@ -42,7 +68,11 @@ class WeatherWidgetProvider : AppWidgetProvider() {
                 setInt(R.id.widget_refresh, "setBackgroundColor", 0x554DA3FF)
                 setTextColor(R.id.widget_refresh, 0xFF4DA3FF.toInt())
             }
-            ids.forEach { manager.partiallyUpdateAppWidget(it, pressed) }
+            ids.forEach { id ->
+                runCatching { manager.partiallyUpdateAppWidget(id, pressed) }
+                    .onSuccess { WeatherDiagnostics.add("Виджет #$id: визуально отмечено нажатие кнопки обновления.") }
+                    .onFailure { WeatherDiagnostics.add("ОШИБКА виджета #$id: не удалось показать нажатие кнопки: ${it.javaClass.simpleName}: ${it.message}") }
+            }
 
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 val normal = RemoteViews(context.packageName, R.layout.weather_widget).apply {
@@ -59,9 +89,13 @@ class WeatherWidgetProvider : AppWidgetProvider() {
         }
 
         private fun updateOne(context: Context, manager: AppWidgetManager, id: Int) {
+            WeatherDiagnostics.initialize(context)
+            WeatherDiagnostics.add("Виджет #$id: начало формирования RemoteViews.")
+            try {
             val views = RemoteViews(context.packageName, R.layout.weather_widget)
             val prefs = context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE)
             val forecast = WeatherCache.load(context, "gps")
+            WeatherDiagnostics.add("Виджет #$id: кэш GPS-прогноза ${if (forecast == null) "пуст" else "найден"}; источник=${forecast?.source ?: "нет данных"}.")
             val place = prefs.getString("last_location_label", "Моё местоположение") ?: "Моё местоположение"
             val widgetTone = prefs.getInt("widget_background_tone", 200).coerceIn(0, 200)
             val backgroundColor = when {
@@ -167,7 +201,16 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_refresh, refreshPending)
             views.setContentDescription(R.id.widget_refresh, "Обновить погоду")
+            WeatherDiagnostics.add("Виджет #$id: отправляем RemoteViews в AppWidgetManager; прогноз ${if (forecast == null) "неполный/отсутствует" else "есть"}, дней=${days.size}.")
             manager.updateAppWidget(id, views)
+            WeatherDiagnostics.add("Виджет #$id: updateAppWidget выполнен без исключения.")
+            } catch (e: Exception) {
+                WeatherDiagnostics.add("ОШИБКА виджета #$id при создании/отправке RemoteViews: ${e.javaClass.name}: ${e.message ?: "без сообщения"}")
+                android.util.Log.e("WeatherWidget", "Ошибка обновления виджета #$id", e)
+            } catch (e: LinkageError) {
+                WeatherDiagnostics.add("КРИТИЧЕСКАЯ ОШИБКА виджета #$id: ${e.javaClass.name}: ${e.message ?: "без сообщения"}")
+                android.util.Log.e("WeatherWidget", "Критическая ошибка виджета #$id", e)
+            }
         }
     }
 }
