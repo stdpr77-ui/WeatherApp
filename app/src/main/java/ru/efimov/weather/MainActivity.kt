@@ -1106,6 +1106,16 @@ private fun HomeScreen(
 }
 
 
+private fun precipitationMark(typeName: String?): String {
+    val type = typeName.orEmpty().lowercase(Locale("ru"))
+    return when {
+        type.contains("снег") -> "❄️"
+        type.contains("град") -> "🧊"
+        type.contains("дожд") || type.contains("лив") || type.contains("морос") -> "🌧️"
+        else -> "💧"
+    }
+}
+
 // Compact 10-day grid with daily precipitation totals.
 @Composable
 private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
@@ -1150,7 +1160,7 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
                         Text(min?.let { "$it°" } ?: "—°", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f))
                         Spacer(Modifier.weight(1f))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                            Text("💧", fontSize = 10.sp)
+                            Text(precipitationMark(types.firstOrNull { it.validTime.take(10) == entry.key }?.typeName), fontSize = 10.sp)
                             Text(precipitation?.let { "%.1f".format(it) + " мм" } ?: "— мм", fontSize = 9.sp, color = SkyBlue, maxLines = 1)
                         }
                     }
@@ -1240,7 +1250,7 @@ private fun HourlyForecastCard(forecast: WeatherForecast?, loading: Boolean) {
                     Text(point.value.roundToInt().toString() + "°", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.weight(1f))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        Text("💧", fontSize = 13.sp)
+                        Text(precipitationMark(kind), fontSize = 13.sp)
                         Text(rain?.let { if (it >= 0.1) "%.1f".format(it) + " мм" else "0,0 мм" } ?: "—", fontSize = 11.sp, color = if ((rain ?: 0.0) >= 0.1) SkyBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = .5f), maxLines = 1)
                     }
                 }
