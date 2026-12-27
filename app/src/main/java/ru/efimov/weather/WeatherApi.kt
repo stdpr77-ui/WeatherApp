@@ -19,6 +19,14 @@ import kotlin.coroutines.resumeWithException
 data class WeatherPoint(val validTime: String, val value: Double, val units: String, val typeName: String? = null, val date: String? = null)
 data class WeatherForecast(val generatedAt: String, val cycle: String, val fields: Map<String, List<WeatherPoint>>, val source: String = "") {
     fun at(name: String, index: Int = 0): WeatherPoint? = fields[name]?.getOrNull(index)
+
+    // Берём значение, временная отметка которого ближе всего к текущему моменту.
+    // Instant сравнивает абсолютное время, поэтому корректно работает для любых часовых поясов.
+    fun atNearest(name: String, now: Instant = Instant.now()): WeatherPoint? =
+        fields[name].orEmpty().minByOrNull { point ->
+            runCatching { kotlin.math.abs(java.time.Duration.between(now, Instant.parse(point.validTime)).toMillis()) }
+                .getOrDefault(Long.MAX_VALUE)
+        }
 }
 
 object WeatherApi {
