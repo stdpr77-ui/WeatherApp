@@ -17,18 +17,20 @@ object WeatherCurrentCache {
             .edit().putString(key, json.toString()).apply()
     }
 
-    fun load(context: Context, key: String): CurrentObservation? = try {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(key, null) ?: return null
-        val json = JSONObject(raw)
-        CurrentObservation(
-            temperatureC = json.getDouble("temperatureC"),
-            lastUpdated = json.optString("lastUpdated").takeIf { it.isNotBlank() && it != "null" },
-            lastUpdatedEpoch = json.optLong("lastUpdatedEpoch"),
-            fetchedAt = json.optString("fetchedAt").takeIf { it.isNotBlank() && it != "null" },
-            source = json.optString("source", "WeatherAPI")
-        )
-    } catch (_: Exception) {
-        null
+    fun load(context: Context, key: String): CurrentObservation? {
+        return try {
+            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(key, null) ?: return null
+            val json = JSONObject(raw)
+            CurrentObservation(
+                temperatureC = json.getDouble("temperatureC"),
+                lastUpdated = json.optString("lastUpdated").takeIf { it.isNotBlank() && it != "null" },
+                lastUpdatedEpoch = json.optLong("lastUpdatedEpoch"),
+                fetchedAt = json.optString("fetchedAt").takeIf { it.isNotBlank() && it != "null" },
+                source = json.optString("source", "WeatherAPI")
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 }
