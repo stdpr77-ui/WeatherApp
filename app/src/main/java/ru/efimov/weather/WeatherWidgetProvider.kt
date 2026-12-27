@@ -88,6 +88,14 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             }, 650L)
         }
 
+        private fun widgetWindDirection(code: String): String = when (code.uppercase(Locale.ROOT)) {
+            "N" -> "С"; "NNE" -> "ССВ"; "NE" -> "СВ"; "ENE" -> "ВСВ"
+            "E" -> "В"; "ESE" -> "ВЮВ"; "SE" -> "ЮВ"; "SSE" -> "ЮЮВ"
+            "S" -> "Ю"; "SSW" -> "ЮЮЗ"; "SW" -> "ЮЗ"; "WSW" -> "ЗЮЗ"
+            "W" -> "З"; "WNW" -> "ЗСЗ"; "NW" -> "СЗ"; "NNW" -> "ССЗ"
+            else -> code
+        }
+
         private fun updateOne(context: Context, manager: AppWidgetManager, id: Int) {
             WeatherDiagnostics.initialize(context)
             WeatherDiagnostics.add("Виджет #$id: начало формирования RemoteViews.")
@@ -129,10 +137,19 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             )
             val wind = forecast?.at("wind_speed_10m")
             val rain = forecast?.at("precipitation_3h_mm")
+            val shownWind = current?.windSpeedMs ?: wind?.value
+            val shownDirection = current?.windDirection?.let { widgetWindDirection(it) }
+            val shownRain = current?.precipitationMm ?: rain?.value
+            val shownHumidity = current?.humidityPercent ?: forecast?.at("humidity_percent")?.value?.toInt()
+            val currentConditions = buildList {
+                if (shownWind != null) add("Ветер ${shownDirection?.plus(" ") ?: ""}${"%.1f".format(shownWind)} м/с")
+                if (shownRain != null) add("Осадки ${"%.1f".format(shownRain)} мм")
+                if (shownHumidity != null) add("Влажность ${shownHumidity}%")
+            }.joinToString(" · ")
             views.setTextViewText(
                 R.id.widget_conditions,
-                if (temp == null) "Откройте приложение для загрузки прогноза"
-                else "Ветер ${wind?.let { "%.1f".format(it.value) } ?: "—"} м/с · Осадки ${rain?.let { "%.1f".format(it.value) } ?: "—"} мм/3 ч"
+                if (temp == null && current == null) "Откройте приложение для загрузки прогноза"
+                else currentConditions.ifBlank { "Данные о ветре и осадках пока недоступны" }
             )
 
             views.removeAllViews(R.id.widget_days_container)
