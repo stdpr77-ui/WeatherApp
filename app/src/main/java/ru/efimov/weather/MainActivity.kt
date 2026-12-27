@@ -915,7 +915,7 @@ private fun FavoritesScreen(
                     }
                 }
                 SectionCard(title = "Прогноз по дням · доступный период") {
-                    DailyForecastStrip(cached, loading = cached == null && forecastLoading)
+                    DailyForecastStrip(cached, loading = false)
                 }
                 Text(
                     "Смахните влево или вправо для другого города",
