@@ -148,7 +148,12 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                     .putLong("last_lon_bits", java.lang.Double.doubleToRawLongBits(lon))
                     .putString("last_country_code", country)
                     .apply()
-                placeLabel?.let { prefs.edit().putString("last_location_label", it).apply() }
+                placeLabel?.let {
+                    prefs.edit()
+                        .putString("last_location_label", it)
+                        .putString("gps_location_label", it)
+                        .apply()
+                }
             }
             WeatherDiagnostics.add("Фоновое обновление: передаём обновлённый прогноз виджету.")
             WeatherWidgetProvider.updateAll(context)
