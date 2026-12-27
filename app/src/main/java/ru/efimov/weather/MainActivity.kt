@@ -1227,12 +1227,21 @@ private fun HourlyForecastCard(forecast: WeatherForecast?, loading: Boolean) {
 }
 @Composable
 private fun Metric(label: String, value: String) {
+    val symbol = when (label) {
+        "Влажность" -> "💧"
+        "Облачность" -> "☁️"
+        "Ветер" -> "〰️"
+        "Порывы" -> "⚑"
+        "Давление" -> "◉"
+        "Точка росы" -> "💧"
+        else -> "•"
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), modifier = Modifier.weight(1f))
-        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(symbol, fontSize = 15.sp, modifier = Modifier.width(25.dp))
+        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f), modifier = Modifier.weight(1f), maxLines = 1)
+        Text(value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
-
 @Composable
 private fun SectionCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Card(
