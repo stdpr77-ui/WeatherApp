@@ -548,9 +548,14 @@ private fun WeatherApp() {
     }
 
     LaunchedEffect(selectedCoordinates, activeFavorite, forecastRefreshToken) {
-        val coordinates = selectedCoordinates ?: return@LaunchedEffect
-        val (lat, lon) = coordinates
         val favoriteName = activeFavorite
+        val coordinates = if (favoriteName != null) {
+            val favoriteLocation = coordinatesForFavorite(favoriteName) ?: return@LaunchedEffect
+            favoriteLocation.latitude to favoriteLocation.longitude
+        } else {
+            selectedCoordinates ?: return@LaunchedEffect
+        }
+        val (lat, lon) = coordinates
         val cacheKey = favoriteName?.let { "favorite:$it" } ?: "gps"
         WeatherCurrentCache.load(context, cacheKey)?.let { cached ->
             if (favoriteName != null) favoriteCurrents[favoriteName] = cached else gpsCurrent = cached
