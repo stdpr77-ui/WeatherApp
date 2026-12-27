@@ -1194,7 +1194,7 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
 }
 @Composable
 private fun CurrentWeatherCard(forecast: WeatherForecast?, loading: Boolean, error: String?) {
-    val temp = forecast?.at("temperature_2m")
+    val temp = forecast?.atNearest("temperature_2m")
     val wind = forecast?.at("wind_speed_10m")
     val direction = forecast?.at("wind_direction_10m")
     val pressure = forecast?.at("pressure_msl")
