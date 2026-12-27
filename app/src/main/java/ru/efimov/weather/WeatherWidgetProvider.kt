@@ -132,58 +132,59 @@ class WeatherWidgetProvider : AppWidgetProvider() {
 
             views.removeAllViews(R.id.widget_days_container)
             val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
-            val dailyRain = forecast?.fields?.get("precipitation_daily_mm").orEmpty()
-                .associateBy { it.date ?: it.validTime.take(10) }
-            val clouds = forecast?.fields?.get("cloud_cover").orEmpty()
-                .groupBy { it.validTime.take(10) }
-                .mapValues { (_, points) -> points.map { it.value }.average() }
-            val precipTypes = forecast?.fields?.get("precipitation_type").orEmpty()
-                .associateBy { it.date ?: it.validTime.take(10) }
-            val days = temperatures.groupBy { it.validTime.take(10) }.entries.take(5)
+            val now = java.time.Instant.now()
+            val limit = now.plusSeconds(24 * 60 * 60L)
+            val hourlyPoints = temperatures.withIndex().filter { (_, point) ->
+                runCatching {
+                    val instant = java.time.Instant.parse(point.validTime)
+                    !instant.isBefore(now.minusSeconds(3 * 60 * 60L)) && !instant.isAfter(limit)
+                }.getOrDefault(false)
+            }.take(6)
 
-            days.forEachIndexed { index, entry ->
-                val dayViews = RemoteViews(context.packageName, R.layout.weather_widget_day)
-                dayViews.setTextColor(R.id.widget_day_name, secondaryText)
-                dayViews.setTextColor(R.id.widget_day_high, primaryText)
-                dayViews.setTextColor(R.id.widget_day_low, secondaryText)
-                dayViews.setTextColor(R.id.widget_day_rain, if (widgetTone < 50) 0xFF176B91.toInt() else 0xFF8CCBE5.toInt())
-                val values = entry.value.map { it.value }
-                val high = values.maxOrNull()
-                val low = values.minOrNull()
-                val rainValue = dailyRain[entry.key]?.value
-                val cloudValue = clouds[entry.key]
-                val precipType = precipTypes[entry.key]?.typeName.orEmpty().lowercase()
-                val icon = when {
-                    (rainValue ?: 0.0) >= 0.1 || precipType.contains("дожд") ->
-                        if (precipType.contains("снег")) "❄️" else "🌧️"
-                    (cloudValue ?: 100.0) <= 25.0 -> "☀️"
-                    (cloudValue ?: 100.0) <= 65.0 -> "⛅"
+            hourlyPoints.forEach { indexed ->
+                val point = indexed.value
+                val index = indexed.index
+                val hourViews = RemoteViews(context.packageName, R.layout.weather_widget_day)
+                hourViews.setTextColor(R.id.widget_day_name, secondaryText)
+                hourViews.setTextColor(R.id.widget_day_high, primaryText)
+                hourViews.setTextColor(R.id.widget_day_rain, if (widgetTone < 50) 0xFF176B91.toInt() else 0xFF8CCBE5.toInt())
+                hourViews.setViewVisibility(R.id.widget_day_low, android.view.View.GONE)
+                val rain = forecast?.at("precipitation_3h_mm", index)?.value
+                val precipType = forecast?.at("precipitation_type", index)?.typeName.orEmpty().lowercase(Locale("ru"))
+                val precipMark = when {
+                    precipType.contains("снег") -> "❄️"
+                    precipType.contains("град") -> "🧊"
+                    precipType.contains("дожд") || precipType.contains("лив") || precipType.contains("морос") -> "🌧️"
+                    else -> "💧"
+                }
+                val cloud = forecast?.at("cloud_cover", index)?.value ?: 60.0
+                val weatherIcon = when {
+                    precipType.contains("снег") -> "❄️"
+                    precipType.contains("дожд") || precipType.contains("лив") || (rain ?: 0.0) >= 0.1 -> "🌧️"
+                    cloud <= 25.0 -> "☀️"
+                    cloud <= 65.0 -> "⛅"
                     else -> "☁️"
                 }
-                val dateLabel = if (index == 0) "Сегодня"
-                    else formatForecastDate(entry.value.first().validTime)
-                dayViews.setTextViewText(R.id.widget_day_name, dateLabel)
-                dayViews.setTextViewText(R.id.widget_day_high, high?.let { "${it.roundToInt()}°" } ?: "—°")
-                dayViews.setTextViewText(R.id.widget_day_low, low?.let { "${it.roundToInt()}°" } ?: "—°")
-                dayViews.setTextViewText(R.id.widget_day_icon, icon)
-                dayViews.setTextViewText(
+                hourViews.setTextViewText(R.id.widget_day_name, formatForecastTime(point.validTime))
+                hourViews.setTextViewText(R.id.widget_day_high, "${point.value.roundToInt()}°")
+                hourViews.setTextViewText(R.id.widget_day_icon, weatherIcon)
+                hourViews.setTextViewText(
                     R.id.widget_day_rain,
-                    rainValue?.let { if (it < 0.05) "0 мм" else "%.1f мм".format(it) } ?: "—"
+                    "$precipMark " + (rain?.let { if (it < 0.05) "0 мм" else "%.1f мм".format(it) } ?: "—")
                 )
-                views.addView(R.id.widget_days_container, dayViews)
+                views.addView(R.id.widget_days_container, hourViews)
             }
 
-            if (days.isEmpty()) {
+            if (hourlyPoints.isEmpty()) {
                 val empty = RemoteViews(context.packageName, R.layout.weather_widget_day)
                 empty.setTextColor(R.id.widget_day_name, secondaryText)
                 empty.setTextColor(R.id.widget_day_high, primaryText)
-                empty.setTextColor(R.id.widget_day_low, secondaryText)
                 empty.setTextColor(R.id.widget_day_rain, if (widgetTone < 50) 0xFF176B91.toInt() else 0xFF8CCBE5.toInt())
-                empty.setTextViewText(R.id.widget_day_name, "Прогноз")
+                empty.setViewVisibility(R.id.widget_day_low, android.view.View.GONE)
+                empty.setTextViewText(R.id.widget_day_name, "—:—")
                 empty.setTextViewText(R.id.widget_day_high, "—°")
-                empty.setTextViewText(R.id.widget_day_low, "—°")
                 empty.setTextViewText(R.id.widget_day_icon, "☁️")
-                empty.setTextViewText(R.id.widget_day_rain, "ожидается")
+                empty.setTextViewText(R.id.widget_day_rain, "—")
                 views.addView(R.id.widget_days_container, empty)
             }
 
@@ -205,7 +206,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_refresh, refreshPending)
             views.setContentDescription(R.id.widget_refresh, "Обновить погоду")
-            WeatherDiagnostics.add("Виджет #$id: отправляем RemoteViews в AppWidgetManager; прогноз ${if (forecast == null) "неполный/отсутствует" else "есть"}, дней=${days.size}.")
+            WeatherDiagnostics.add("Виджет #$id: отправляем RemoteViews в AppWidgetManager; прогноз ${if (forecast == null) "неполный/отсутствует" else "есть"}, часов=${hourlyPoints.size}.")
             manager.updateAppWidget(id, views)
             WeatherDiagnostics.add("Виджет #$id: updateAppWidget выполнен без исключения.")
             } catch (e: Exception) {
