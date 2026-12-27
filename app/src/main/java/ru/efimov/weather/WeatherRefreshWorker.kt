@@ -163,14 +163,23 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                 val geocoder = Geocoder(context, Locale("ru"))
                 for (place in favoritePlaces) {
                     try {
-                        @Suppress("DEPRECATION")
-                        val address = geocoder.getFromLocationName(place, 1)?.firstOrNull()
-                        if (address == null) {
+                        val storedGps = prefs.getString("favorite_gps_coords:$place", null)?.split(",")
+                        val gpsCoordinates = if (storedGps?.size == 2) {
+                            runCatching { storedGps[0].toDouble() to storedGps[1].toDouble() }.getOrNull()
+                        } else null
+                        val address = if (gpsCoordinates == null) {
+                            @Suppress("DEPRECATION")
+                            geocoder.getFromLocationName(place, 1)?.firstOrNull()
+                        } else null
+                        if (gpsCoordinates == null && address == null) {
                             WeatherDiagnostics.add("Избранное «$place»: не удалось определить координаты; оставляем прежний кэш.")
                             continue
                         }
-                        val favoriteCountry = address.countryCode?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("[A-Z]{2}")) }
-                        val favoriteForecast = WeatherApi.fetch(context, address.latitude, address.longitude, favoriteCountry)
+                        val favoriteLat = gpsCoordinates?.first ?: address!!.latitude
+                        val favoriteLon = gpsCoordinates?.second ?: address!!.longitude
+                        val favoriteCountry = (prefs.getString("favorite_gps_country:$place", null) ?: address?.countryCode)
+                            ?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("[A-Z]{2}")) }
+                        val favoriteForecast = WeatherApi.fetch(context, favoriteLat, favoriteLon, favoriteCountry)
                         WeatherCache.save(context, "favorite:$place", favoriteForecast)
                         WeatherDiagnostics.add("Избранное «$place»: прогноз обновлён; source=${favoriteForecast.source}.")
                     } catch (e: Exception) {
