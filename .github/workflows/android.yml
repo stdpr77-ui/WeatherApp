@@ -5,10 +5,16 @@ on:
   push:
     branches:
       - main
+      - feature/icon-ru-api
+      - feature/cronet-network-stack
+  pull_request:
+    branches:
+      - main
+      - feature/icon-ru-api
 
 concurrency:
-  group: weatherapp-android-build
-  cancel-in-progress: true
+  group: weatherapp-android-build-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -90,10 +96,32 @@ jobs:
             exit 1
           fi
 
+      - name: Read app version
+        id: app_version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version_name="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$version_name" ]; then
+            echo "::error::Could not read versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare APK with a versioned filename
+        env:
+          VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifact
+          cp app/build/outputs/apk/debug/app-debug.apk "artifact/WeatherApp-${VERSION_NAME}.apk"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: WeatherApp-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: WeatherApp-${{ steps.app_version.outputs.version_name }}
+          path: artifact/WeatherApp-${{ steps.app_version.outputs.version_name }}.apk
           if-no-files-found: error
           retention-days: 14
+
+# Rebuild after the RemoteViews-compatible widget layout update.
