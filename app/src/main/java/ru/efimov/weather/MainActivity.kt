@@ -1106,7 +1106,7 @@ private fun HomeScreen(
 }
 
 
-// Shared horizontal day/night forecast cards for GPS and favorite locations.
+// Compact 10-day grid with daily precipitation totals.
 @Composable
 private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
     val temperatures = forecast?.fields?.get("temperature_2m").orEmpty()
@@ -1116,9 +1116,9 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
     val rain3h = forecast?.fields?.get("precipitation_3h_mm").orEmpty()
     val types = forecast?.fields?.get("precipitation_type").orEmpty()
     if (days.isEmpty()) { Text(if (loading) "Загружаем прогноз…" else "Нет данных"); return }
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         days.chunked(5).forEachIndexed { rowIndex, rowDays ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 rowDays.forEachIndexed { columnIndex, entry ->
                     val indices = entry.value
                     val daytime = indices.filter { i -> runCatching { java.time.Instant.parse(temperatures[i].validTime).atZone(java.time.ZoneId.systemDefault()).hour in 6..17 }.getOrDefault(false) }
@@ -1127,29 +1127,30 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
                     val nightSet = nighttime.ifEmpty { indices }
                     val cloud = daySet.mapNotNull { clouds.getOrNull(it)?.value }.average().takeIf { it.isFinite() } ?: 60.0
                     val kind = indices.mapNotNull { types.getOrNull(it)?.typeName }.joinToString(" ").lowercase()
-                    val wet = kind.contains("дожд") || kind.contains("лив") || indices.any { (rain3h.getOrNull(it)?.value ?: 0.0) >= 0.1 }
+                    val dailyFromIntervals = indices.mapNotNull { rain3h.getOrNull(it)?.value }.sum().takeIf { indices.any { i -> rain3h.getOrNull(i)?.value != null } }
+                    val precipitation = dailyRain[entry.key]?.value ?: dailyFromIntervals
+                    val wet = kind.contains("дожд") || kind.contains("лив") || kind.contains("снег") || (precipitation ?: 0.0) >= 0.1
                     val icon = when { kind.contains("снег") -> "❄️"; wet -> "🌧️"; cloud <= 25.0 -> "☀️"; cloud <= 65.0 -> "🌤️"; else -> "☁️" }
                     val max = daySet.map { temperatures[it].value }.maxOrNull()?.roundToInt()
                     val min = nightSet.map { temperatures[it].value }.minOrNull()?.roundToInt()
-                    val precipitation = dailyRain[entry.key]?.value
                     val date = runCatching { java.time.LocalDate.parse(entry.key) }.getOrNull()
                     val weekday = date?.format(java.time.format.DateTimeFormatter.ofPattern("EEE", Locale("ru")))?.replaceFirstChar { it.uppercase(Locale("ru")) } ?: "—"
                     val dateLabel = date?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale("ru"))) ?: entry.key
                     Column(
-                        Modifier.weight(1f).height(139.dp)
-                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(13.dp))
-                            .padding(horizontal = 2.dp, vertical = 8.dp),
+                        Modifier.weight(1f).height(112.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(11.dp))
+                            .padding(horizontal = 1.dp, vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text(if (rowIndex == 0 && columnIndex == 0) "Сегодня" else weekday, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(dateLabel, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
-                        Text(icon, fontSize = 24.sp)
-                        Text(max?.let { "$it°" } ?: "—°", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(min?.let { "$it°" } ?: "—°", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f))
+                        Text(if (rowIndex == 0 && columnIndex == 0) "Сегодня" else weekday, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(dateLabel, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
+                        Text(icon, fontSize = 20.sp)
+                        Text(max?.let { "$it°" } ?: "—°", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(min?.let { "$it°" } ?: "—°", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f))
                         Spacer(Modifier.weight(1f))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                            Text("💧", fontSize = 11.sp)
+                            Text("💧", fontSize = 10.sp)
                             Text(precipitation?.let { "%.1f".format(it) + " мм" } ?: "— мм", fontSize = 9.sp, color = SkyBlue, maxLines = 1)
                         }
                     }
@@ -1196,7 +1197,7 @@ private fun CurrentWeatherCard(forecast: WeatherForecast?, loading: Boolean, err
         else -> "Прогноз"
     }
     SectionCard {
-        Row(Modifier.fillMaxWidth().heightIn(min = 188.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 158.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(0.92f).padding(end = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(temp?.let { it.value.roundToInt().toString() + "°" } ?: "—°", fontSize = 54.sp, fontWeight = FontWeight.Light, maxLines = 1)
                 Text(icon, fontSize = 58.sp)
@@ -1233,7 +1234,7 @@ private fun HourlyForecastCard(forecast: WeatherForecast?, loading: Boolean) {
                 val kind = forecast?.at("precipitation_type", index)?.typeName.orEmpty().lowercase()
                 val clouds = forecast?.at("cloud_cover", index)?.value ?: 60.0
                 val icon = when { kind.contains("снег") -> "❄️"; kind.contains("дожд") || kind.contains("лив") || (rain ?: 0.0) >= 0.1 -> "🌧️"; clouds <= 25.0 -> "☀️"; clouds <= 65.0 -> "🌤️"; else -> "☁️" }
-                Column(Modifier.width(76.dp).height(142.dp).padding(horizontal = 3.dp, vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.width(76.dp).height(116.dp).padding(horizontal = 3.dp, vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(formatForecastTime(point.validTime), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     Text(icon, fontSize = 30.sp)
                     Text(point.value.roundToInt().toString() + "°", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
@@ -1243,7 +1244,7 @@ private fun HourlyForecastCard(forecast: WeatherForecast?, loading: Boolean) {
                         Text(rain?.let { if (it >= 0.1) "%.1f".format(it) + " мм" else "0,0 мм" } ?: "—", fontSize = 11.sp, color = if ((rain ?: 0.0) >= 0.1) SkyBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = .5f), maxLines = 1)
                     }
                 }
-                if (displayIndex < points.lastIndex) Box(Modifier.width(1.dp).height(132.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .13f)))
+                if (displayIndex < points.lastIndex) Box(Modifier.width(1.dp).height(108.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .13f)))
             }
             if (points.isEmpty()) Text(if (loading) "Загружаем прогноз…" else "Нет данных")
         }
@@ -1274,7 +1275,7 @@ private fun SectionCard(title: String? = null, content: @Composable ColumnScope.
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             if (title != null) Text(title, color = Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             content()
         }
