@@ -959,8 +959,7 @@ private fun FavoritesScreen(
                             Card(
                                 modifier = Modifier.fillMaxWidth()
                                     .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .18f), RoundedCornerShape(12.dp))
-                                    .graphicsLayer { translationX = swipeOffset },
-                                shape = RoundedCornerShape(12.dp)
+                                    .graphicsLayer { translationX = swipeOffset }
                                     .pointerInput(place) {
                                         detectHorizontalDragGestures(
                                             onHorizontalDrag = { _, amount ->
@@ -974,6 +973,7 @@ private fun FavoritesScreen(
                                             onDragCancel = { swipeOffset = 0f }
                                         )
                                     },
+                                shape = RoundedCornerShape(12.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
                                 Row(
