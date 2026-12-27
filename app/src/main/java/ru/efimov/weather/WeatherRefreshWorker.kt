@@ -70,6 +70,8 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
 
     override suspend fun doWork(): Result {
         val context = applicationContext
+        WeatherDiagnostics.initialize(context)
+        WeatherDiagnostics.add("Фоновое обновление: старт задачи WorkManager; runAttemptCount=$runAttemptCount.")
         val prefs = context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE)
         val oldLat = java.lang.Double.longBitsToDouble(prefs.getLong("last_lat_bits", 0L))
         val oldLon = java.lang.Double.longBitsToDouble(prefs.getLong("last_lon_bits", 0L))
@@ -135,8 +137,11 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                 Log.w(TAG, "Нет разрешения «Разрешить всегда»; фоновая геолокация пропущена, используем сохранённое место.")
             }
 
+            WeatherDiagnostics.add("Фоновое обновление: начинаем загрузку прогноза по GPS; lat=$lat lon=$lon.")
             val forecast = WeatherApi.fetch(context, lat, lon, country)
+            WeatherDiagnostics.add("Фоновое обновление: прогноз получен; source=${forecast.source}.")
             WeatherCache.save(context, "gps", forecast)
+            WeatherDiagnostics.add("Фоновое обновление: прогноз сохранён в локальный GPS-кэш.")
             if (lat != oldLat || lon != oldLon) {
                 prefs.edit()
                     .putLong("last_lat_bits", java.lang.Double.doubleToRawLongBits(lat))
@@ -145,10 +150,13 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                     .apply()
                 placeLabel?.let { prefs.edit().putString("last_location_label", it).apply() }
             }
+            WeatherDiagnostics.add("Фоновое обновление: передаём обновлённый прогноз виджету.")
             WeatherWidgetProvider.updateAll(context)
+            WeatherDiagnostics.add("Фоновое обновление завершено; перемещение=${lat != oldLat || lon != oldLon}; source=${forecast.source}.")
             Log.i(TAG, "Фоновый прогноз обновлён; перемещение=${lat != oldLat || lon != oldLon}; source=${forecast.source}")
             Result.success()
         } catch (e: Exception) {
+            WeatherDiagnostics.add("ОШИБКА фонового обновления: ${e.javaClass.name}: ${e.message ?: "без сообщения"}; попытка=$runAttemptCount.")
             Log.w(TAG, "Фоновое обновление не удалось: ${e.message}", e)
             if (runAttemptCount < 3) Result.retry() else Result.success()
         }
