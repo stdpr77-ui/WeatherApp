@@ -351,10 +351,18 @@ private fun WeatherApp() {
                 }
                 locationLabel = cleanedName ?: "Моё местоположение"
                 gpsLocationLabel = locationLabel
-                prefs.edit().putString("last_location_label", locationLabel).apply()
+                prefs.edit()
+                    .putString("last_location_label", locationLabel)
+                    .putString("gps_location_label", locationLabel)
+                    .apply()
+                WeatherDiagnostics.add("Геолокация: сохранено GPS-название для виджета «$locationLabel»; обновляем виджет.")
+                WeatherWidgetProvider.updateAll(context)
                 Log.i("WeatherLocation", "Определение названия завершено: ${locationLabel}")
             } else {
                 locationLabel = "Моё местоположение"
+                gpsLocationLabel = locationLabel
+                prefs.edit().putString("gps_location_label", locationLabel).apply()
+                WeatherWidgetProvider.updateAll(context)
                 forecastError = "Не удалось определить координаты. Разрешите геолокацию или выберите город во вкладке «Избранное»."
                 Log.e("WeatherLocation", "Координаты не получены: cached=null, networkEnabled=$networkEnabled, gpsEnabled=$gpsEnabled")
                 Toast.makeText(context, "Не удалось получить координаты. Выберите город во вкладке «Избранное».", Toast.LENGTH_LONG).show()
