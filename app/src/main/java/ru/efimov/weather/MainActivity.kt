@@ -1149,20 +1149,20 @@ private fun DailyForecastStrip(forecast: WeatherForecast?, loading: Boolean) {
                     val weekday = date?.format(java.time.format.DateTimeFormatter.ofPattern("EEE", Locale("ru")))?.replaceFirstChar { it.uppercase(Locale("ru")) } ?: "—"
                     val dateLabel = date?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale("ru"))) ?: entry.key
                     Column(
-                        Modifier.weight(1f).height(128.dp)
+                        Modifier.weight(1f).height(136.dp)
                             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(11.dp))
                             .padding(horizontal = 1.dp, vertical = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
-                        Text(if (rowIndex == 0 && columnIndex == 0) "Сегодня" else weekday, fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(dateLabel, fontSize = 9.sp, lineHeight = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
-                        Text(icon, fontSize = 24.sp, lineHeight = 26.sp, maxLines = 1)
-                        Text(max?.let { "$it°" } ?: "—°", fontSize = 13.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(min?.let { "$it°" } ?: "—°", fontSize = 11.sp, lineHeight = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
+                        Text(if (rowIndex == 0 && columnIndex == 0) "Сегодня" else weekday, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(dateLabel, fontSize = 10.sp, lineHeight = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
+                        Text(icon, fontSize = 26.sp, lineHeight = 28.sp, maxLines = 1)
+                        Text(max?.let { "$it°" } ?: "—°", fontSize = 15.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(min?.let { "$it°" } ?: "—°", fontSize = 13.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f), maxLines = 1)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                            Text(precipitationMark(types.firstOrNull { it.validTime.take(10) == entry.key }?.typeName), fontSize = 9.sp, lineHeight = 10.sp, maxLines = 1)
-                            Text(precipitation?.let { "%.1f".format(it) + " мм" } ?: "— мм", fontSize = 9.sp, lineHeight = 10.sp, color = SkyBlue, maxLines = 1)
+                            Text(precipitationMark(types.firstOrNull { it.validTime.take(10) == entry.key }?.typeName), fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1)
+                            Text(precipitation?.let { "%.1f".format(it) + " мм" } ?: "— мм", fontSize = 10.sp, lineHeight = 11.sp, color = SkyBlue, maxLines = 1)
                         }
                     }
                 }
