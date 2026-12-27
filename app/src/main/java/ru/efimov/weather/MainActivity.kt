@@ -389,6 +389,7 @@ private fun WeatherApp() {
     }
 
     DisposableEffect(context) {
+        WeatherDiagnostics.initialize(context)
         NetworkDiagnostics.start(context)
         onDispose { NetworkDiagnostics.stop() }
     }
@@ -786,8 +787,8 @@ private fun DiagnosticsDialog(running: Boolean, onDismiss: () -> Unit, onCapture
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.90f), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
-                Text("Диагностика соединения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("Один общий OkHttp-клиент выполняет и обычный прогноз, и диагностические запросы. В журнале отдельно фиксируются DNS, TCP, TLS, отправка HTTP-заголовков и получение ответа.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
+                Text("Диагностика соединения и виджета", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Журнал сохраняется между запусками приложения. Здесь фиксируются DNS, TCP, TLS, загрузка прогноза, создание и обновление виджета, RemoteViews и ошибки Android.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
                 HorizontalDivider()
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 8.dp)) {
                     if (WeatherDiagnostics.entries.isEmpty()) Text("Событий пока нет. Обновите прогноз и откройте журнал снова.")
