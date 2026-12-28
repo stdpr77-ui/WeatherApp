@@ -51,19 +51,76 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
         }
 
     private fun reverseGeocode(location: Location): Pair<String?, String?> {
+        // Используем тот же приоритет, что и на главном экране:
+        // Nominatim точнее определяет микрорайоны и небольшие населённые пункты,
+        // Android Geocoder оставляем резервным источником.
+        try {
+            val url = java.net.URL(
+                "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${location.latitude}&lon=${location.longitude}&zoom=16&addressdetails=1&accept-language=ru"
+            )
+            val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 7_000
+                readTimeout = 7_000
+                setRequestProperty("User-Agent", "WeatherApp Android weather app")
+            }
+            try {
+                val status = connection.responseCode
+                if (status == java.net.HttpURLConnection.HTTP_OK) {
+                    val json = connection.inputStream.bufferedReader().use {
+                        org.json.JSONObject(it.readText())
+                    }
+                    val address = json.optJSONObject("address")
+                    if (address != null) {
+                        fun first(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
+                            address.optString(key).takeIf { it.isNotBlank() && it != "null" }
+                                ?.trim()?.takeIf { it.isNotBlank() }
+                        }
+                        val district = first("suburb", "neighbourhood", "city_district", "quarter", "borough")
+                        val city = first("city", "town", "village", "municipality")
+                        val label = listOfNotNull(district, city).distinct()
+                            .joinToString(", ").takeIf { it.isNotBlank() }
+                        if (label != null) {
+                            val country = address.optString("country_code")
+                                .takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
+                            WeatherDiagnostics.add("Фоновая геолокация: название места получено через Nominatim: $label.")
+                            return label to country
+                        }
+                    }
+                    WeatherDiagnostics.add("Фоновая геолокация: Nominatim не вернул название района/населённого пункта; пробуем Android Geocoder.")
+                } else {
+                    WeatherDiagnostics.add("Фоновая геолокация: Nominatim HTTP $status; пробуем Android Geocoder.")
+                }
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            WeatherDiagnostics.add("Фоновая геолокация: Nominatim недоступен (${e.javaClass.simpleName}); пробуем Android Geocoder.")
+            Log.w(TAG, "Nominatim reverse geocoding недоступен: ${e.message}")
+        }
+
         return try {
             if (!Geocoder.isPresent()) return null to null
             @Suppress("DEPRECATION")
-            val address = Geocoder(applicationContext, Locale("ru"))
-                .getFromLocation(location.latitude, location.longitude, 1)?.firstOrNull()
-            val district = address?.subLocality?.takeIf { it.isNotBlank() }
-                ?: address?.subAdminArea?.takeIf { it.isNotBlank() }
-            val city = address?.locality?.takeIf { it.isNotBlank() }
-                ?: address?.adminArea?.takeIf { it.isNotBlank() }
-            listOfNotNull(district, city).distinct().joinToString(", ")
-                .takeIf { it.isNotBlank() } to address?.countryCode
+            val addresses = Geocoder(applicationContext, Locale("ru"))
+                .getFromLocation(location.latitude, location.longitude, 5)
+            val chosen = addresses?.asSequence()?.mapNotNull { address ->
+                // Не используем adminArea/subAdminArea: это часто округ или область,
+                // а не конкретный район/населённый пункт.
+                val district = address.subLocality?.takeIf { it.isNotBlank() }
+                val city = address.locality?.takeIf { it.isNotBlank() }
+                listOfNotNull(district, city).distinct().joinToString(", ")
+                    .takeIf { it.isNotBlank() }
+            }?.firstOrNull()
+            if (chosen != null) {
+                WeatherDiagnostics.add("Фоновая геолокация: название места получено через Android Geocoder: $chosen.")
+            } else {
+                WeatherDiagnostics.add("Фоновая геолокация: точное название места не найдено; сохраняем прежнее название.")
+            }
+            chosen to addresses?.firstOrNull()?.countryCode
         } catch (e: Exception) {
             Log.w(TAG, "Не удалось определить название нового места: ${e.message}")
+            WeatherDiagnostics.add("Фоновая геолокация: Android Geocoder не смог определить название; сохраняем прежнее.")
             null to null
         }
     }
