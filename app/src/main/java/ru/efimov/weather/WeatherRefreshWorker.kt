@@ -144,6 +144,7 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
             var country = prefs.getString("last_gps_country_code", null)
                 ?: prefs.getString("last_country_code", null)
             var placeLabel: String? = null
+            var geocodeLocation: Location? = null
             val foregroundGranted =
                 context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                 context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -172,17 +173,12 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                     .filter { now - it.time in 0..7_200_000L }
                     .maxByOrNull { it.time }
                 if (current != null) {
+                    geocodeLocation = current
                     val distance = FloatArray(1)
                     Location.distanceBetween(oldLat, oldLon, current.latitude, current.longitude, distance)
                     if (distance[0] >= MOVE_THRESHOLD_METERS) {
                         lat = current.latitude
                         lon = current.longitude
-                        val resolved = reverseGeocode(current)
-                        placeLabel = resolved.first
-                        resolved.second?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("[A-Z]{2}")) }?.let {
-                            country = it
-                            prefs.edit().putString("last_gps_country_code", it).apply()
-                        }
                         Log.i(TAG, "Обнаружено перемещение ${distance[0].toInt()} м; новый прогноз: $lat,$lon")
                     } else {
                         Log.i(TAG, "Местоположение не изменилось существенно: ${distance[0].toInt()} м; оставляем прежнюю точку.")
@@ -192,6 +188,33 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                 }
             } else {
                 Log.w(TAG, "Нет разрешения «Разрешить всегда»; фоновая геолокация пропущена, используем сохранённое место.")
+            }
+
+            // Название района обновляем независимо от перемещения. Иначе виджет
+            // может сохранять старый район, пока пользователь не откроет приложение.
+            // Не чаще одного раза в час, чтобы не создавать лишние запросы к Nominatim.
+            val geocodeNow = System.currentTimeMillis()
+            val lastGeocodeAttempt = prefs.getLong(KEY_LAST_GPS_GEOCODE_ATTEMPT, 0L)
+            if (geocodeNow - lastGeocodeAttempt >= GPS_GEOCODE_INTERVAL_MS) {
+                val point = geocodeLocation ?: Location("saved-gps").apply {
+                    latitude = lat
+                    longitude = lon
+                }
+                WeatherDiagnostics.add("Фоновая геолокация: обновляем название района независимо от перемещения; lat=${point.latitude} lon=${point.longitude}.")
+                val resolved = reverseGeocode(point)
+                placeLabel = resolved.first
+                resolved.second?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("[A-Z]{2}")) }?.let {
+                    country = it
+                    prefs.edit().putString("last_gps_country_code", it).apply()
+                }
+                // Фиксируем и неудачные попытки, чтобы при сбое сервиса не обращаться к нему
+                // при каждом повторном запуске фоновой задачи.
+                prefs.edit().putLong(KEY_LAST_GPS_GEOCODE_ATTEMPT, geocodeNow).apply()
+                if (placeLabel != null) {
+                    WeatherDiagnostics.add("Фоновая геолокация: новое GPS-название района подготовлено: $placeLabel.")
+                }
+            } else {
+                WeatherDiagnostics.add("Фоновая геолокация: название района ещё актуально; повторная проверка позже.")
             }
 
             WeatherDiagnostics.add("Фоновое обновление: начинаем загрузку прогноза по GPS; lat=$lat lon=$lon.")
@@ -213,11 +236,19 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                     .putLong("last_lon_bits", java.lang.Double.doubleToRawLongBits(lon))
                     .putString("last_country_code", country)
                     .apply()
-                placeLabel?.let {
+            }
+            // Название GPS сохраняем отдельно от координат: оно должно обновляться
+            // даже при перемещении меньше порога обновления прогноза.
+            placeLabel?.let { label ->
+                val previousLabel = prefs.getString("gps_location_label", null)
+                if (label != previousLabel) {
                     prefs.edit()
-                        .putString("last_location_label", it)
-                        .putString("gps_location_label", it)
+                        .putString("last_location_label", label)
+                        .putString("gps_location_label", label)
                         .apply()
+                    WeatherDiagnostics.add("Фоновая геолокация: GPS-название обновлено «$previousLabel» → «$label»; виджет получит новое название.")
+                } else {
+                    WeatherDiagnostics.add("Фоновая геолокация: GPS-название не изменилось: «$label».")
                 }
             }
             // Обновляем все избранные города независимо от того, открыто ли приложение.
@@ -277,6 +308,8 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
     companion object {
         private const val TAG = "WeatherRefreshWorker"
         private const val MOVE_THRESHOLD_METERS = 5_000f
+        private const val KEY_LAST_GPS_GEOCODE_ATTEMPT = "last_gps_geocode_attempt_ms"
+        private const val GPS_GEOCODE_INTERVAL_MS = 60 * 60 * 1000L
     }
 }
 
