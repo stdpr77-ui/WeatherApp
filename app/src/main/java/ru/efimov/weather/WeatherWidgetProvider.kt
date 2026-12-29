@@ -88,6 +88,14 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             }, 650L)
         }
 
+        private fun widgetWindDirection(code: String): String = when (code.uppercase(Locale.ROOT)) {
+            "N" -> "С"; "NNE" -> "ССВ"; "NE" -> "СВ"; "ENE" -> "ВСВ"
+            "E" -> "В"; "ESE" -> "ВЮВ"; "SE" -> "ЮВ"; "SSE" -> "ЮЮВ"
+            "S" -> "Ю"; "SSW" -> "ЮЮЗ"; "SW" -> "ЮЗ"; "WSW" -> "ЗЮЗ"
+            "W" -> "З"; "WNW" -> "ЗСЗ"; "NW" -> "СЗ"; "NNW" -> "ССЗ"
+            else -> code
+        }
+
         private fun updateOne(context: Context, manager: AppWidgetManager, id: Int) {
             WeatherDiagnostics.initialize(context)
             WeatherDiagnostics.add("Виджет #$id: начало формирования RemoteViews.")
@@ -119,15 +127,29 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_conditions, secondaryText)
             views.setInt(R.id.widget_divider, "setBackgroundColor", if (widgetTone < 50) 0xFFB7BEC5.toInt() else 0xFF42464D.toInt())
             val temp = forecast?.atNearest("temperature_2m")
+            val current = WeatherCurrentCache.load(context, "gps")?.takeIf { it.isFresh() }
             views.setTextViewText(R.id.widget_location, place)
             views.setTextViewText(R.id.widget_updated_at, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
-            views.setTextViewText(R.id.widget_temperature, temp?.let { "${it.value.roundToInt()}°" } ?: "—°")
+            views.setTextViewText(
+                R.id.widget_temperature,
+                current?.let { "${it.temperatureC.roundToInt()}°" }
+                    ?: temp?.let { "${it.value.roundToInt()}°" } ?: "—°"
+            )
             val wind = forecast?.at("wind_speed_10m")
             val rain = forecast?.at("precipitation_3h_mm")
+            val shownWind = current?.windSpeedMs ?: wind?.value
+            val shownDirection = current?.windDirection?.let { widgetWindDirection(it) }
+            val shownRain = current?.precipitationMm ?: rain?.value
+            val shownHumidity = current?.humidityPercent ?: forecast?.at("humidity_percent")?.value?.toInt()
+            val currentConditions = buildList {
+                if (shownWind != null) add("Ветер ${shownDirection?.plus(" ") ?: ""}${"%.1f".format(shownWind)} м/с")
+                if (shownRain != null) add("Осадки ${"%.1f".format(shownRain)} мм")
+                if (shownHumidity != null) add("Влажность ${shownHumidity}%")
+            }.joinToString(" · ")
             views.setTextViewText(
                 R.id.widget_conditions,
-                if (temp == null) "Откройте приложение для загрузки прогноза"
-                else "Ветер ${wind?.let { "%.1f".format(it.value) } ?: "—"} м/с · Осадки ${rain?.let { "%.1f".format(it.value) } ?: "—"} мм/3 ч"
+                if (temp == null && current == null) "Откройте приложение для загрузки прогноза"
+                else currentConditions.ifBlank { "Данные о ветре и осадках пока недоступны" }
             )
 
             views.removeAllViews(R.id.widget_days_container)
@@ -137,7 +159,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             val hourlyPoints = temperatures.withIndex().filter { (_, point) ->
                 runCatching {
                     val instant = java.time.Instant.parse(point.validTime)
-                    !instant.isBefore(now) && !instant.isAfter(limit)
+                    !instant.isBefore(now.minusSeconds(3 * 60 * 60L)) && !instant.isAfter(limit)
                 }.getOrDefault(false)
             }.take(6)
 

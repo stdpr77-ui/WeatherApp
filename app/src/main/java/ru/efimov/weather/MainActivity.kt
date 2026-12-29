@@ -129,6 +129,14 @@ private fun WeatherApp() {
     var selectedCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var gpsCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var gpsForecast by remember { mutableStateOf<WeatherForecast?>(null) }
+    var gpsCurrent by remember { mutableStateOf(WeatherCurrentCache.load(context, "gps")) }
+    val favoriteCurrents = remember {
+        mutableStateMapOf<String, CurrentObservation>().apply {
+            prefs.getStringSet("favorite_places", emptySet()).orEmpty().forEach { place ->
+                WeatherCurrentCache.load(context, "favorite:$place")?.let { put(place, it) }
+            }
+        }
+    }
     var gpsLocationLabel by remember { mutableStateOf(prefs.getString("last_location_label", null) ?: "Моё местоположение") }
     var activeFavorite by remember { mutableStateOf<String?>(null) }
     var skipNextForecastFetch by remember { mutableStateOf(false) }
@@ -539,9 +547,57 @@ private fun WeatherApp() {
         }
     }
 
+    LaunchedEffect(selectedCoordinates, activeFavorite, forecastRefreshToken) {
+        val favoriteName = activeFavorite
+        val coordinates = if (favoriteName != null) {
+            val favoriteLocation = coordinatesForFavorite(favoriteName) ?: return@LaunchedEffect
+            favoriteLocation.latitude to favoriteLocation.longitude
+        } else {
+            selectedCoordinates ?: return@LaunchedEffect
+        }
+        val (lat, lon) = coordinates
+        val cacheKey = favoriteName?.let { "favorite:$it" } ?: "gps"
+        WeatherCurrentCache.load(context, cacheKey)?.let { cached ->
+            if (favoriteName != null) favoriteCurrents[favoriteName] = cached else gpsCurrent = cached
+        }
+        try {
+            val current = WeatherApi.fetchCurrent(lat, lon)
+            WeatherCurrentCache.save(context, cacheKey, current)
+            if (favoriteName != null) {
+                favoriteCurrents[favoriteName] = current
+            } else {
+                gpsCurrent = current
+                WeatherWidgetProvider.updateAll(context)
+            }
+            WeatherDiagnostics.add("Текущая температура обновлена из WeatherAPI для ${favoriteName ?: "GPS"}; свежесть=${current.isFresh()}.")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            WeatherDiagnostics.add("WeatherAPI current недоступен для ${favoriteName ?: "GPS"}; используем ICON-RU/ECMWF: ${e.message}")
+            Log.w("WeatherCurrent", "Не удалось получить фактическую температуру: ${e.message}")
+        }
+    }
+
     LaunchedEffect(favorites) {
         // Заполняем температуры в списке избранного в фоне; активный экран и GPS не переключаем.
         for (place in favorites) {
+            val cachedCurrent = favoriteCurrents[place]
+                ?: WeatherCurrentCache.load(context, "favorite:$place")
+            if (cachedCurrent != null) favoriteCurrents[place] = cachedCurrent
+            if (cachedCurrent == null || !cachedCurrent.isFresh()) {
+                try {
+                    val currentCoords = coordinatesForFavorite(place)
+                    if (currentCoords != null) {
+                        val current = WeatherApi.fetchCurrent(currentCoords.latitude, currentCoords.longitude)
+                        WeatherCurrentCache.save(context, "favorite:$place", current)
+                        favoriteCurrents[place] = current
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("WeatherFavorites", "Не удалось обновить фактическую температуру для «$place»: ${e.message}")
+                }
+            }
             if (favoriteForecasts[place] == null) {
                 WeatherCache.load(context, "favorite:$place")?.let { favoriteForecasts[place] = it }
             }
@@ -615,6 +671,7 @@ private fun WeatherApp() {
                     onLocationClick = { selected = 2 },
                     onDiagnosticsClick = { diagnosticsOpen = true },
                     forecast = forecast,
+                    currentObservation = gpsCurrent,
                     forecastLoading = forecastLoading,
                     forecastError = forecastError,
                     isCurrentLocationFavorite = gpsLocationLabel in favorites || (gpsLocationLabel + " · GPS") in favorites,
@@ -655,6 +712,7 @@ private fun WeatherApp() {
                     },
                     activeFavorite = activeFavorite,
                     activeForecasts = favoriteForecasts,
+                    activeCurrents = favoriteCurrents,
                     onCloseDetail = { activeFavorite = null },
                     onSwipe = { delta ->
                         val current = favorites.indexOf(activeFavorite)
@@ -885,6 +943,7 @@ private fun FavoritesScreen(
     onUseGps: () -> Unit,
     activeFavorite: String?,
     activeForecasts: Map<String, WeatherForecast>,
+    activeCurrents: Map<String, CurrentObservation>,
     onCloseDetail: () -> Unit,
     onSwipe: (Int) -> Unit
 ) {
@@ -924,7 +983,7 @@ private fun FavoritesScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(activeFavorite, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                CurrentWeatherCard(cached, cached == null, null)
+                CurrentWeatherCard(cached, cached == null, null, currentObservation = activeCurrents[activeFavorite])
                 HourlyForecastCard(cached, loading = cached == null)
                 SectionCard(title = "Прогноз на 10 дней") {
                     DailyForecastStrip(cached, loading = cached == null)
@@ -1024,7 +1083,8 @@ private fun FavoritesScreen(
                                         maxLines = 1
                                     )
                                     Text(
-                                        activeForecasts[place]?.atNearest("temperature_2m")?.let { it.value.roundToInt().toString() + "°" } ?: "—°",
+                                        activeCurrents[place]?.takeIf { it.isFresh() }?.let { it.temperatureC.roundToInt().toString() + "°" }
+                                            ?: activeForecasts[place]?.atNearest("temperature_2m")?.let { it.value.roundToInt().toString() + "°" } ?: "—°",
                                         fontSize = 32.sp,
                                         fontWeight = FontWeight.Light,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.End
@@ -1076,6 +1136,7 @@ private fun HomeScreen(
     onLocationClick: () -> Unit,
     onDiagnosticsClick: () -> Unit,
     forecast: WeatherForecast?,
+    currentObservation: CurrentObservation? = null,
     forecastLoading: Boolean,
     forecastError: String?
 ) {
@@ -1138,6 +1199,7 @@ private fun HomeScreen(
             ) {
                 CurrentWeatherCard(
                     forecast, forecastLoading, forecastError,
+                    currentObservation = currentObservation,
                     isFavorite = isCurrentLocationFavorite,
                     onAddToFavorites = onAddCurrentLocation
                 )
@@ -1242,9 +1304,12 @@ private fun CurrentWeatherCard(
     loading: Boolean,
     error: String?,
     isFavorite: Boolean = false,
-    onAddToFavorites: (() -> Unit)? = null
+    onAddToFavorites: (() -> Unit)? = null,
+    currentObservation: CurrentObservation? = null
 ) {
     val temp = forecast?.atNearest("temperature_2m")
+    val freshCurrent = currentObservation?.takeIf { it.isFresh() }
+    val displayedTemperature = freshCurrent?.temperatureC ?: temp?.value
     val wind = forecast?.at("wind_speed_10m")
     val direction = forecast?.at("wind_direction_10m")
     val pressure = forecast?.at("pressure_msl")
@@ -1253,8 +1318,17 @@ private fun CurrentWeatherCard(
     val humidity = forecast?.at("humidity_percent")
     val gust = forecast?.at("wind_gust_10m")
     val rain = forecast?.at("precipitation_3h_mm")
+    val currentWind = freshCurrent?.windSpeedMs
+    val currentDirection = freshCurrent?.windDirection?.let { localizedWindDirection(it) }
+    val currentPressure = freshCurrent?.pressureHpa
+    val currentCloud = freshCurrent?.cloudPercent
+    val currentDew = freshCurrent?.dewpointC
+    val currentHumidity = freshCurrent?.humidityPercent
+    val currentGust = freshCurrent?.windGustMs
+    val currentRain = freshCurrent?.precipitationMm
+    val currentFeelsLike = freshCurrent?.feelsLikeC
+    val cloudValue = (currentCloud?.toDouble() ?: cloud?.value) ?: 60.0
     val type = forecast?.at("precipitation_type")?.typeName.orEmpty().lowercase()
-    val cloudValue = cloud?.value ?: 60.0
     val icon = when {
         type.contains("снег") -> "❄️"
         type.contains("дожд") || type.contains("лив") || (rain?.value ?: 0.0) >= 0.1 -> "🌧️"
@@ -1271,7 +1345,7 @@ private fun CurrentWeatherCard(
         cloudValue <= 65.0 -> "Переменная\nоблачность"
         else -> "Облачно"
     }
-    val directionText = direction?.let { windDirectionName(it.value) } ?: "—"
+    val directionText = currentDirection ?: direction?.let { windDirectionName(it.value) } ?: "—"
     val source = when {
         forecast?.source?.contains("icon", true) == true && forecast.source.contains("ecmwf", true) -> "ICON-RU + ECMWF"
         forecast?.source?.contains("ecmwf", true) == true -> "ECMWF"
@@ -1281,18 +1355,20 @@ private fun CurrentWeatherCard(
     SectionCard {
         Row(Modifier.fillMaxWidth().heightIn(min = 158.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(0.92f).padding(end = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(temp?.let { it.value.roundToInt().toString() + "°" } ?: "—°", fontSize = 54.sp, fontWeight = FontWeight.Light, maxLines = 1)
+                Text(displayedTemperature?.roundToInt()?.let { "$it°" } ?: "—°", fontSize = 54.sp, fontWeight = FontWeight.Light, maxLines = 1)
                 Text(icon, fontSize = 58.sp)
                 Text(description, fontSize = 13.sp, lineHeight = 16.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Medium)
             }
             Box(Modifier.width(1.dp).height(178.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .22f)))
             Column(Modifier.weight(1.28f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Metric("Влажность", humidity?.let { it.value.toInt().toString() + "%" } ?: "—")
-                Metric("Облачность", cloud?.let { it.value.toInt().toString() + "%" } ?: "—")
-                Metric("Ветер", wind?.let { directionText + ", " + "%.0f".format(it.value) + " м/с" } ?: "—")
-                Metric("Порывы", gust?.let { "%.0f".format(it.value) + " м/с" } ?: "—")
-                Metric("Давление", pressure?.let { it.value.toInt().toString() + " гПа" } ?: "—")
-                Metric("Точка росы", dew?.let { it.value.toInt().toString() + "°" } ?: "—")
+                Metric("Влажность", (currentHumidity?.toString()?.plus("%")) ?: humidity?.let { it.value.toInt().toString() + "%" } ?: "—")
+                Metric("Облачность", (currentCloud?.toString()?.plus("%")) ?: cloud?.let { it.value.toInt().toString() + "%" } ?: "—")
+                Metric("Ветер", (currentWind ?: wind?.value)?.let { directionText + ", " + "%.1f".format(it) + " м/с" } ?: "—")
+                Metric("Порывы", (currentGust ?: gust?.value)?.let { "%.1f".format(it) + " м/с" } ?: "—")
+                Metric("Осадки", currentRain?.let { "%.1f".format(it) + " мм" } ?: rain?.let { "%.1f".format(it.value) + " мм/3 ч" } ?: "—")
+                Metric("Давление", (currentPressure ?: pressure?.value)?.let { it.toInt().toString() + " гПа" } ?: "—")
+                Metric("Точка росы", (currentDew ?: dew?.value)?.let { it.toInt().toString() + "°" } ?: "—")
+                if (currentFeelsLike != null) Metric("Ощущается", currentFeelsLike.roundToInt().toString() + "°")
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
@@ -1309,7 +1385,8 @@ private fun CurrentWeatherCard(
             Spacer(Modifier.weight(1f))
             Text(
                 if (error != null) "Не удалось загрузить: " + error
-                else if (forecast != null) source + " · обновлено " + formatForecastTime(temp?.validTime ?: forecast.generatedAt)
+                else if (freshCurrent != null) "WeatherAPI · наблюдение " + (freshCurrent.lastUpdated?.takeLast(5) ?: "—:—")
+                else if (forecast != null) source + " · прогноз " + formatForecastTime(temp?.validTime ?: forecast.generatedAt)
                 else "Ожидание координат и загрузка прогноза",
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
@@ -1395,6 +1472,14 @@ private fun windDirectionName(degrees: Double): String {
     val names = listOf("С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ")
     val normalized = ((degrees % 360.0) + 360.0) % 360.0
     return names[((normalized + 22.5) / 45.0).toInt() % 8]
+}
+
+private fun localizedWindDirection(code: String): String = when (code.uppercase(Locale.ROOT)) {
+    "N" -> "С"; "NNE" -> "ССВ"; "NE" -> "СВ"; "ENE" -> "ВСВ"
+    "E" -> "В"; "ESE" -> "ВЮВ"; "SE" -> "ЮВ"; "SSE" -> "ЮЮВ"
+    "S" -> "Ю"; "SSW" -> "ЮЮЗ"; "SW" -> "ЮЗ"; "WSW" -> "ЗЮЗ"
+    "W" -> "З"; "WNW" -> "ЗСЗ"; "NW" -> "СЗ"; "NNW" -> "ССЗ"
+    else -> code
 }
 
 @Composable

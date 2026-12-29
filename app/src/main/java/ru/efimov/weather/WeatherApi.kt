@@ -12,9 +12,36 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+data class CurrentObservation(
+    val temperatureC: Double,
+    val lastUpdated: String?,
+    val lastUpdatedEpoch: Long,
+    val fetchedAt: String?,
+    val source: String = "WeatherAPI",
+    val feelsLikeC: Double? = null,
+    val windSpeedMs: Double? = null,
+    val windDirection: String? = null,
+    val windGustMs: Double? = null,
+    val precipitationMm: Double? = null,
+    val humidityPercent: Int? = null,
+    val cloudPercent: Int? = null,
+    val pressureHpa: Double? = null,
+    val dewpointC: Double? = null,
+    val visibilityKm: Double? = null,
+    val uv: Double? = null,
+    val conditionText: String? = null,
+    val isDay: Boolean? = null
+) {
+    fun isFresh(nowEpochSeconds: Long = System.currentTimeMillis() / 1000L): Boolean =
+        lastUpdatedEpoch > 0L && nowEpochSeconds >= lastUpdatedEpoch &&
+            nowEpochSeconds - lastUpdatedEpoch <= 90L * 60L
+}
 
 data class WeatherPoint(val validTime: String, val value: Double, val units: String, val typeName: String? = null, val date: String? = null)
 data class WeatherForecast(val generatedAt: String, val cycle: String, val fields: Map<String, List<WeatherPoint>>, val source: String = "") {
@@ -28,6 +55,12 @@ data class WeatherForecast(val generatedAt: String, val cycle: String, val field
                 .getOrDefault(Long.MAX_VALUE)
         }
 }
+
+private fun JSONObject.optionalDouble(name: String): Double? =
+    if (!has(name) || isNull(name)) null else optDouble(name).takeIf { it.isFinite() }
+
+private fun JSONObject.optionalInt(name: String): Int? =
+    if (!has(name) || isNull(name)) null else optInt(name)
 
 object WeatherApi {
     private const val TAG = "WeatherApi"
@@ -131,6 +164,50 @@ object WeatherApi {
             WeatherDiagnostics.add("ДИАГНОСТИКА HTTPS: ошибка: ${e.javaClass.name}: ${e.message ?: "без сообщения"}.")
         }
     }
+
+    suspend fun fetchCurrent(lat: Double, lon: Double): CurrentObservation =
+        withContext(Dispatchers.IO) {
+            require(lat in -90.0..90.0) { "Invalid latitude" }
+            require(lon in -180.0..180.0) { "Invalid longitude" }
+            val url = URL("$API_BASE/current?lat=$lat&lon=$lon")
+            WeatherDiagnostics.add("ЗАПРОС ФАКТИЧЕСКОЙ ТЕМПЕРАТУРЫ: $url")
+            val connection = openConnection(url)
+            try {
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) throw IOException("Current API HTTP $code: ${body.take(300)}")
+                val json = JSONObject(body)
+                val observation = CurrentObservation(
+                    temperatureC = json.getDouble("temperature_c"),
+                    lastUpdated = json.optString("last_updated").takeIf { it.isNotBlank() && it != "null" },
+                    lastUpdatedEpoch = json.optLong("last_updated_epoch"),
+                    fetchedAt = json.optString("fetched_at").takeIf { it.isNotBlank() && it != "null" },
+                    source = json.optString("source", "WeatherAPI"),
+                    feelsLikeC = json.optionalDouble("feels_like_c"),
+                    windSpeedMs = json.optionalDouble("wind_speed_ms"),
+                    windDirection = json.optString("wind_direction").takeIf { it.isNotBlank() && it != "null" },
+                    windGustMs = json.optionalDouble("wind_gust_ms"),
+                    precipitationMm = json.optionalDouble("precipitation_mm"),
+                    humidityPercent = json.optionalInt("humidity_percent"),
+                    cloudPercent = json.optionalInt("cloud_percent"),
+                    pressureHpa = json.optionalDouble("pressure_hpa"),
+                    dewpointC = json.optionalDouble("dewpoint_c"),
+                    visibilityKm = json.optionalDouble("visibility_km"),
+                    uv = json.optionalDouble("uv"),
+                    conditionText = json.optString("condition_text").takeIf { it.isNotBlank() && it != "null" },
+                    isDay = if (json.isNull("is_day") || !json.has("is_day")) null else json.optInt("is_day") == 1
+                )
+                WeatherDiagnostics.add(
+                    "ФАКТИЧЕСКАЯ ТЕМПЕРАТУРА ПОЛУЧЕНА: ${observation.temperatureC}°C; " +
+                        "наблюдение=${observation.lastUpdated ?: "время неизвестно"}; " +
+                        "свежее=${observation.isFresh()}."
+                )
+                observation
+            } finally {
+                connection.disconnect()
+            }
+        }
 
     @Suppress("UNUSED_PARAMETER")
     suspend fun fetch(context: Context, lat: Double, lon: Double, country: String? = null): WeatherForecast {
